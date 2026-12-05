@@ -1,0 +1,108 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String  @id
+  email        String  @unique
+  passwordHash String
+  role         String
+  applicantId  String?
+}
+
+model Applicant {
+  id         String   @id
+  name       String
+  dob        String
+  phone      String
+  photoKey   String
+  feeWaiver  Boolean  @default(false)
+  disability String   @default("none")
+  createdAt  DateTime @default(now())
+}
+
+model Application {
+  id          String   @id
+  applicantId String
+  examId      String
+  preferences Json
+  submittedAt DateTime
+  status      String
+  rollNumber  String
+  createdAt   DateTime @default(now())
+
+  @@unique([applicantId, examId])
+  @@index([examId])
+}
+
+model Payment {
+  id              String    @id
+  applicationId   String    @unique
+  purpose         String
+  amountPaise     Int
+  status          String
+  gatewayChargeId String?   @unique
+  lastCallback    String?
+  capturedAt      DateTime?
+  updatedAt       DateTime  @updatedAt
+  createdAt       DateTime  @default(now())
+}
+
+model GatewayCallback {
+  id         String   @id
+  eventId    String   @unique
+  chargeId   String
+  status     String
+  receivedAt DateTime
+  createdAt  DateTime @default(now())
+}
+
+model ChargeLedger {
+  id            String   @id
+  applicationId String
+  purpose       String
+  amountPaise   Int
+  createdAt     DateTime @default(now())
+
+  @@unique([applicationId, purpose])
+}
+
+model Objection {
+  id              String   @id
+  applicationId   String
+  shiftId         String
+  questionNo      Int
+  status          String
+  amountPaise     Int
+  gatewayChargeId String?  @unique
+  lastCallback    String?
+  createdAt       DateTime @default(now())
+
+  @@unique([applicationId, shiftId, questionNo])
+}
+
+model Refund {
+  id          String   @id
+  objectionId String   @unique
+  amountPaise Int
+  createdAt   DateTime @default(now())
+}
+
+model Outbox {
+  id          String    @id
+  kind        String
+  destination String
+  payload     Json
+  traceId     String
+  priority    Int       @default(0)
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+
+  @@index([publishedAt])
+}

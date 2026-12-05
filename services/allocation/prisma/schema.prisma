@@ -1,0 +1,119 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Projection {
+  applicationId    String   @id
+  examId           String
+  applicantId      String
+  name             String
+  dob              String
+  phone            String
+  rollNumber       String
+  submittedAt      DateTime
+  preferences      Json
+  needsGroundFloor Boolean
+  needsScribe      Boolean
+  photoKey         String
+  createdAt        DateTime @default(now())
+
+  @@index([examId])
+}
+
+model Centre {
+  key              String @id
+  examId           String
+  centreId         String
+  districtId       String
+  name             String
+  seats            Int
+  groundFloorSeats Int
+  scribeSlots      Int
+
+  @@unique([examId, centreId])
+  @@index([examId])
+}
+
+model Shift {
+  key      String @id
+  examId   String
+  shiftId  String
+  code     String
+  startsAt String
+
+  @@unique([examId, shiftId])
+  @@index([examId])
+}
+
+model AllocationRun {
+  id        String   @id
+  examId    String
+  status    String
+  inputHash String
+  input     Json
+  result    Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([examId])
+}
+
+model Seat {
+  id            String  @id
+  runId         String
+  examId        String
+  applicationId String
+  centreId      String
+  shiftId       String
+  seatNo        Int
+  groundFloor   Boolean
+  scribe        Boolean
+
+  @@unique([runId, applicationId])
+  @@unique([runId, centreId, shiftId, seatNo])
+  @@index([examId, applicationId])
+}
+
+model AdmitCard {
+  id            String   @id
+  jobId         String   @unique
+  applicationId String
+  examId        String
+  version       Int
+  status        String
+  objectKey     String
+  qrToken       String   @unique
+  centreId      String
+  shiftId       String
+  seatNo        Int
+  rollNumber    String
+  candidateName String
+  createdAt     DateTime @default(now())
+
+  @@index([applicationId, status])
+  @@index([examId])
+}
+
+model Inbox {
+  id        String   @id
+  createdAt DateTime @default(now())
+}
+
+model Outbox {
+  id          String    @id
+  kind        String
+  destination String
+  payload     Json
+  traceId     String
+  priority    Int       @default(0)
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+
+  @@index([publishedAt])
+}
