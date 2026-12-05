@@ -1,0 +1,130 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Batch {
+  id        String   @id
+  hubId     String
+  batchId   String
+  examId    String
+  total     Int
+  received  Int      @default(0)
+  status    String
+  createdAt DateTime @default(now())
+
+  @@unique([hubId, batchId])
+}
+
+model Sheet {
+  id            String   @id
+  examId        String
+  applicationId String
+  applicantId   String   @default("")
+  shiftId       String
+  hubId         String
+  batchId       String
+  seq           Int
+  checksum      String
+  imageKey      String
+  answers       Json
+  dob           String
+  rollNumber    String   @default("")
+  status        String
+  createdAt     DateTime @default(now())
+
+  @@unique([hubId, batchId, seq])
+  @@unique([applicationId, shiftId])
+  @@index([examId, shiftId])
+}
+
+model AnswerKey {
+  id        String   @id
+  examId    String
+  shiftId   String
+  version   Int
+  status    String
+  questions Json
+  reason    String
+  createdAt DateTime @default(now())
+
+  @@unique([shiftId, version])
+  @@index([examId])
+}
+
+model ScoreRow {
+  id            String   @id
+  sheetId       String
+  applicationId String
+  shiftId       String
+  examId        String
+  keyId         String
+  keyVersion    Int
+  normVersion   Int      @default(0)
+  rawQuarters   Int
+  wrongCount    Int
+  normalised    String   @default("0.00")
+  details       Json
+  dob           String
+  createdAt     DateTime @default(now())
+
+  @@unique([sheetId, keyVersion])
+  @@index([applicationId])
+  @@index([examId, keyVersion])
+}
+
+model NormVersion {
+  id           String   @id
+  examId       String
+  version      Int
+  triggerKeyId String   @unique
+  shiftStats   Json
+  overallMean  String
+  overallSd    String
+  createdAt    DateTime @default(now())
+
+  @@unique([examId, version])
+}
+
+model Alert {
+  id        String   @id
+  type      String
+  message   String
+  refId     String
+  traceId   String
+  createdAt DateTime @default(now())
+}
+
+model Publication {
+  id        String   @id
+  examId    String
+  revision  Int
+  reason    String
+  publishAt DateTime
+  createdAt DateTime @default(now())
+
+  @@unique([examId, revision])
+}
+
+model Inbox {
+  id        String   @id
+  createdAt DateTime @default(now())
+}
+
+model Outbox {
+  id          String    @id
+  kind        String
+  destination String
+  payload     Json
+  traceId     String
+  priority    Int       @default(0)
+  createdAt   DateTime  @default(now())
+  publishedAt DateTime?
+
+  @@index([publishedAt])
+}
