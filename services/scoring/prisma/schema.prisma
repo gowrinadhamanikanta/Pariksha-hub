@@ -53,7 +53,7 @@ model AnswerKey {
   reason    String
   createdAt DateTime @default(now())
 
-  @@unique([shiftId, version])
+  @@unique([examId, shiftId, version])
   @@index([examId])
 }
 

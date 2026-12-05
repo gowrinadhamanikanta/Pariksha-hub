@@ -30,8 +30,10 @@ x-env: &env
   SCORING_URL: http://scoring-api:4003
   NOTIFICATIONS_URL: http://notifications-api:4004
   READ_URL: http://read-api:4005
+  PAYMENTS_WORKER_URL: http://payments-worker:4101
   ALLOCATION_WORKER_URL: http://allocation-worker:4102
   SCORING_WORKER_URL: http://scoring-worker:4103
+  HUB_URL: http://simulators:4013
   PUBLIC_WEB_URL: http://localhost:8080
 
 x-health: &health
@@ -80,7 +82,8 @@ services:
       retries: 20
 
   minio:
-    image: minio/minio:latest
+    # minio/minio was removed from Docker Hub; Silo is the S3-compatible drop-in.
+    image: pgsty/silo:RELEASE.2026-11-12T00-00-00Z
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: minio

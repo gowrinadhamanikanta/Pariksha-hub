@@ -26,7 +26,56 @@ Four services own their own Postgres databases and do not read each other's tabl
 - **notifications** owns delivery rows and department notices.
 - **read-api** owns no database. It serves Redis snapshots written at publication and when a card is issued.
 
-RabbitMQ is the broker. Redis is only the clock, the relay lock, and the read model. MinIO stores PDFs and sheet images. Answer keys and normalisation versions are rows, not code.
+RabbitMQ is the broker. Redis is only the clock, the relay lock, and the read model. MinIO-compatible object storage holds PDFs and sheet images. Answer keys and normalisation versions are rows, not code.
+
+```mermaid
+flowchart LR
+  Web[React portal]
+  Pay[payments]
+  Alloc[allocation]
+  Score[scoring]
+  Note[notifications]
+  Read[read-api]
+  Broker[RabbitMQ]
+  Pg[(Postgres per service)]
+  Redis[(Redis)]
+  S3[Object storage]
+  Sims[Gateway SMS WhatsApp hub department]
+
+  Web --> Pay
+  Web --> Alloc
+  Web --> Score
+  Web --> Read
+  Pay --> Broker
+  Alloc --> Broker
+  Score --> Broker
+  Note --> Broker
+  Broker --> Pay
+  Broker --> Alloc
+  Broker --> Score
+  Broker --> Note
+  Pay --> Pg
+  Alloc --> Pg
+  Score --> Pg
+  Note --> Pg
+  Read --> Redis
+  Alloc --> S3
+  Score --> S3
+  Pay --> Sims
+  Score --> Sims
+  Note --> Sims
+```
+
+## Decision records
+
+- **Broker.** RabbitMQ. Redis is already the cache and the clock, so it is not also the queue. Kafka would be another cluster to explain for the same job. Topic exchange `pariksha.events` carries domain events. Work queues have prefetch 1, a delay retry, and a dead-letter queue.
+- **Database.** One Postgres database per service, Prisma migrations, integer paise for money and quarter-points for marks. No service queries another service's database.
+- **Waiver.** The brief never defines who is eligible. Eligibility is a flag the board sets. A waived application emits `application.eligible` and never calls the gateway.
+- **Gateway disagreement.** If the callback and the status query disagree before a capture, the payment stays `needs_review` and the ledger stays empty. A later success does not create a second row. A capture that already happened is not undone by a conflicting query.
+- **Cancellation versus a full rerun.** A full rerun is identical only when the input is unchanged. A cancelled centre is a new allocation over the people who were sitting there. Other seat numbers stay.
+- **Publication.** Marks are written to the read model before the announced minute and hidden until the injectable clock reaches it. The request path does not compute scores. Scoring can be down and lookups still answer.
+- **Human review.** Unreadable sheets do not stop machine scoring. They do stop publication, because a result is published only when every sheet is scored against the final key.
+- **Object storage.** The Compose file uses Silo, an S3-compatible server, because the `minio/minio` image is no longer on Docker Hub. The application speaks the S3 API either way.
 
 The relay publishes the outbox. State and the event commit together. If the process dies between commit and publish, the row is still unpublished and the next relay sends it. Consumers dedupe.
 
@@ -50,6 +99,8 @@ Scenarios 1, 2, 4, 7, and 10, plus the one-command stack, the simulators, and th
 | 8 Human review | Unreadable sheets are queued as `review` and do not block other scoring. Publication waits for them. Not in the scenario runner |
 | 9 Objection refund once | Endpoint and the unique refund row exist. Not in the scenario runner |
 | 10 Revised key, rescore, normalisation, explanation | Passes, and the published read model stays hidden until the clock reaches `publishAt` |
+
+Scenarios 1, 2, 4, 7, and 10 were run together against the Compose stack on 5 December 2026. All five passed. The result-lookup load test, on one published row, reached 434 requests/second at concurrency 100 with no errors and a p95 of 341ms.
 | 11 Scoring worker crash | The score job is idempotent on sheet + key version. Not driven by the runner |
 | 12 Lookups with scoring stopped | Lookups use Redis via read-api. The runner does not kill the scoring container |
 | 13 SMS drop and fallback | SMS then WhatsApp with idempotency keys is implemented. The 2 percent drop is a simulator switch. Not in the runner |

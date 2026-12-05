@@ -122,7 +122,17 @@ app.get('/me/result', requireUser(['candidate']), async (req, res) => {
 
 app.get('/admin/sample', requireAdmin, async (_req, res) => {
   const keys = await redis.keys('result:*');
-  const applicationId = keys.find((key) => key.startsWith('result:'))?.slice('result:'.length) ?? null;
+  const clock = await now(redis);
+  let applicationId: string | null = null;
+  for (const key of keys) {
+    if (!key.startsWith('result:')) continue;
+    const raw = await redis.get(key);
+    if (!raw) continue;
+    const row = JSON.parse(raw) as { publishAt?: string };
+    if (row.publishAt && new Date(row.publishAt) > clock) continue;
+    applicationId = key.slice('result:'.length);
+    break;
+  }
   res.json({ applicationId });
 });
 

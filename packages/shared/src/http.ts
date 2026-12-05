@@ -37,13 +37,25 @@ export function createApp(service: string, ready: () => boolean = () => true): e
     const ok = ready();
     res.status(ok ? 200 : 503).json({ ok, service });
   });
-  app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
-    const message = error instanceof Error ? error.message : 'internal_error';
-    log('error', message, { traceId: req.traceId, service });
-    if (res.headersSent) return;
-    res.status(500).json({ error: 'internal_error', traceId: req.traceId });
-  });
+  for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
+    const original = app[method].bind(app);
+    app[method] = ((path: string, ...handlers: express.RequestHandler[]) => original(path, ...handlers.map(guard))) as typeof app.get;
+  }
   return app;
+}
+
+function guard(handler: express.RequestHandler): express.RequestHandler {
+  if (handler.length >= 4) return handler;
+  return (req, res, next) => {
+    Promise.resolve(handler(req, res, next)).catch(next);
+  };
+}
+
+export function reportError(service: string, error: unknown, req: Request, res: Response): void {
+  const message = error instanceof Error ? error.message : 'internal_error';
+  log('error', message, { traceId: req.traceId, service });
+  if (res.headersSent) return;
+  res.status(500).json({ error: 'internal_error', traceId: req.traceId });
 }
 
 export function requireUser(roles?: string[]) {
@@ -90,6 +102,9 @@ export function mountClock(app: express.Express, redis: Redis): void {
 }
 
 export function listen(app: express.Express, port: number, service: string): void {
+  app.use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
+    reportError(service, error, req, res);
+  });
   app.listen(port, () => {
     log('info', 'listening', { service, port });
   });

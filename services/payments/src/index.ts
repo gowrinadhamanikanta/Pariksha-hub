@@ -288,6 +288,36 @@ app.post('/dev/applicants', requireAdmin, async (req, res) => {
     res.status(400).json({ error: 'invalid_applicant', traceId: req.traceId });
     return;
   }
+  const existing = await prisma.applicant.findFirst({
+    where: { phone: parsed.data.phone, name: parsed.data.name },
+    orderBy: { createdAt: 'asc' },
+  });
+  if (existing) {
+    const application = await prisma.application.findFirst({
+      where: { applicantId: existing.id, examId: parsed.data.examId },
+    });
+    if (application) {
+      await prisma.user.upsert({
+        where: { email: parsed.data.email.toLowerCase() },
+        update: { applicantId: existing.id, role: 'candidate' },
+        create: {
+          id: id(),
+          email: parsed.data.email.toLowerCase(),
+          role: 'candidate',
+          applicantId: existing.id,
+          passwordHash: hashPassword(parsed.data.password),
+        },
+      });
+      res.status(200).json({
+        applicantId: existing.id,
+        applicationId: application.id,
+        rollNumber: application.rollNumber,
+        duplicate: true,
+        traceId: req.traceId,
+      });
+      return;
+    }
+  }
   const applicantId = id();
   const applicationId = id();
   const serial = (await prisma.application.count({ where: { examId: parsed.data.examId } })) + 1;

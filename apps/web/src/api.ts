@@ -22,9 +22,17 @@ export async function api(service: string, path: string, options: RequestInit = 
   if (session?.token) headers.set('authorization', `Bearer ${session.token}`);
   const response = await fetch(`/api/${service}${path}`, { ...options, headers });
   const text = await response.text();
-  const body = text ? JSON.parse(text) : null;
+  let body: any = null;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    body = null;
+  }
   if (!response.ok) {
-    const error = new Error(body?.error || response.statusText) as Error & { status: number; body: unknown };
+    const offline = response.status === 502 || response.status === 503
+      ? 'Board services are not running. Start the platform with docker compose, then sign in again.'
+      : response.statusText || 'Request failed';
+    const error = new Error(typeof body?.error === 'string' ? body.error : offline) as Error & { status: number; body: unknown };
     error.status = response.status;
     error.body = body;
     throw error;

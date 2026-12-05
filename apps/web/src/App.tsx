@@ -1,15 +1,17 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { api, loadSession, saveSession, type Session } from './api';
 
-const ACCOUNTS = [
-  ['candidate@demo.local', 'candidate'],
-  ['admin@demo.local', 'admin'],
-  ['helpdesk@demo.local', 'helpdesk'],
-  ['hub@demo.local', 'hub'],
-  ['reviewer@demo.local', 'reviewer'],
-  ['department@demo.local', 'department'],
+const DESKS = [
+  { email: 'candidate@demo.local', role: 'candidate', title: 'Candidate', detail: 'Application, fee, admit card, and result' },
+  { email: 'admin@demo.local', role: 'admin', title: 'Board secretariat', detail: 'Allocation, admit cards, and the answer key' },
+  { email: 'helpdesk@demo.local', role: 'helpdesk', title: 'Helpdesk', detail: 'Look up one candidate’s card and marks' },
+  { email: 'hub@demo.local', role: 'hub', title: 'Scanning hub', detail: 'Sheet upload and batch status' },
+  { email: 'reviewer@demo.local', role: 'reviewer', title: 'Sheet review', detail: 'Unreadable and corrupt answer sheets' },
+  { email: 'department@demo.local', role: 'department', title: 'Recruiting department', detail: 'Signed notices from the board' },
 ] as const;
+
+const ROLE_TITLE: Record<string, string> = Object.fromEntries(DESKS.map((desk) => [desk.role, desk.title]));
 
 export function App() {
   const [session, setSession] = useState<Session | null>(loadSession());
@@ -21,27 +23,64 @@ export function App() {
     <Routes>
       <Route path="/qr/:token" element={<QrPage />} />
       <Route path="*" element={session ? (
-        <div className="app-shell">
-          <aside className="nav">
-            <h1>ParikshaHub</h1>
-            <p>{session.role}</p>
-            <Link to="/">Home</Link>
-            <Link to="/qr/demo">Check a QR</Link>
-            <button className="ghost" onClick={signOut}>Sign out</button>
-          </aside>
-          <main className="main">
-            <Home session={session} />
-          </main>
-        </div>
+        <BoardFrame
+          notice={`${ROLE_TITLE[session.role] ?? session.role} desk · ${session.email}`}
+          actions={<button className="ghost" onClick={signOut}>Sign out</button>}
+        >
+          <Home session={session} />
+        </BoardFrame>
       ) : <Login onLogin={setSession} />} />
     </Routes>
   );
 }
 
+function BoardFrame({ notice, actions, children }: { notice: string; actions?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="board">
+      <div className="tricolor" aria-hidden="true"><span /><span /><span /></div>
+      <header className="mast">
+        <div className="brand">
+          <Seal />
+          <div>
+            <p className="eyebrow">Government of Saptagiri</p>
+            <h1>Saptagiri State Recruitment Board</h1>
+            <p className="portal-name">ParikshaHub · Combined Recruitment Examination</p>
+          </div>
+        </div>
+        <nav className="mast-nav">
+          <Link to="/">Portal</Link>
+          <Link to="/qr/demo">Verify admit card</Link>
+          {actions}
+        </nav>
+      </header>
+      <p className="ticker">{notice}</p>
+      <main className="board-main">{children}</main>
+      <footer className="board-foot">
+        <p>Saptagiri State Recruitment Board. Admit cards and results on this portal are the only official copies.</p>
+        <p>A QR check confirms that one card. It is not a list of candidates.</p>
+      </footer>
+    </div>
+  );
+}
+
+function Seal() {
+  return (
+    <svg className="seal" viewBox="0 0 72 72" aria-hidden="true">
+      <circle cx="36" cy="36" r="34" fill="#0c2340" stroke="#c4a35a" strokeWidth="3" />
+      <circle cx="36" cy="36" r="27" fill="none" stroke="#c4a35a" strokeWidth="1" />
+      <path d="M36 16v8M28 40h16M24 46h24" stroke="#f4efe4" strokeWidth="1.6" />
+      <path d="M22 34c4-8 10-12 14-12s10 4 14 12" fill="none" stroke="#f4efe4" strokeWidth="1.6" />
+      <text x="36" y="60" textAnchor="middle" fill="#c4a35a" fontSize="8" fontFamily="Georgia, serif">SSRB</text>
+    </svg>
+  );
+}
+
 function Login({ onLogin }: { onLogin: (session: Session) => void }) {
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
   async function enter(email: string) {
     setError('');
+    setBusy(email);
     try {
       const body = await api('payments', '/login', {
         method: 'POST',
@@ -51,20 +90,41 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
       saveSession(session);
       onLogin(session);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'login failed');
+      setError(err instanceof Error ? err.message : 'Sign-in failed');
+    } finally {
+      setBusy('');
     }
   }
   return (
-    <div className="login-wrap panel">
-      <h1>ParikshaHub</h1>
-      <p className="muted">Saptagiri State Recruitment Board. Demo password for every account is demo123.</p>
-      <div className="accounts">
-        {ACCOUNTS.map(([email, role]) => (
-          <button key={email} onClick={() => enter(email)}>{role}</button>
-        ))}
+    <BoardFrame notice="Combined Recruitment Examination · fee ₹500, or a full waiver · results open at the announced minute for every candidate together">
+      <div className="login-wrap">
+        <section className="panel notice-card">
+          <p className="kicker">Current examination</p>
+          <h2>Combined Recruitment Examination</h2>
+          <p>One application covers the post you choose. The board allocates a centre and shift, issues an admit card, scores the OMR sheet, and publishes the result on this portal.</p>
+          <ul className="facts">
+            <li>Fee ₹500, charged once, or waived when the application is marked eligible.</li>
+            <li>Three district preferences. A ground-floor seat is held for candidates who need one.</li>
+            <li>Admit card carries the centre, shift, and a QR code anyone can check.</li>
+            <li>Marks follow the published answer key. A revision is explained, not edited in silence.</li>
+          </ul>
+        </section>
+        <section className="panel desk-card">
+          <p className="kicker">Registered desks</p>
+          <h2>Sign in</h2>
+          <p className="muted">Demo password for every account is demo123. Choose the desk you were issued.</p>
+          <div className="accounts">
+            {DESKS.map((desk) => (
+              <button key={desk.email} className="desk" disabled={busy === desk.email} onClick={() => enter(desk.email)}>
+                <span className="desk-title">{desk.title}</span>
+                <span className="desk-detail">{desk.detail}</span>
+              </button>
+            ))}
+          </div>
+          {error && <p className="error" role="alert">{error}</p>}
+        </section>
       </div>
-      {error && <p className="error">{error}</p>}
-    </div>
+    </BoardFrame>
   );
 }
 
@@ -94,7 +154,7 @@ function Candidate() {
   const application = data?.applications?.[0];
   return (
     <>
-      <h2>Your application</h2>
+      <h2>Candidate desk</h2>
       {error && <p className="error">{error}</p>}
       {application && (
         <div className="panel">
@@ -167,7 +227,7 @@ function Admin() {
   }
   return (
     <>
-      <h2>Board controls</h2>
+      <h2>Board secretariat</h2>
       <div className="grid">
         <div className="panel">
           <button onClick={() => run('allocation', () => api('allocation', '/exams/demo/runs', { method: 'POST', body: '{}' }))}>Run demo allocation</button>
@@ -205,7 +265,7 @@ function Helpdesk() {
   }
   return (
     <>
-      <h2>Helpdesk</h2>
+      <h2>Helpdesk desk</h2>
       <div className="panel">
         <label>Application id<input value={applicationId} onChange={(event) => setApplicationId(event.target.value)} /></label>
         <button onClick={lookup}>Look up</button>
@@ -226,7 +286,7 @@ function Review() {
   }, []);
   return (
     <>
-      <h2>Review queue</h2>
+      <h2>Sheet review</h2>
       <div className="panel">
         <h3>Alerts</h3>
         {alerts.length === 0 && <p className="muted">No corrupt or unreadable sheets.</p>}
@@ -246,7 +306,7 @@ function Department() {
   }, []);
   return (
     <>
-      <h2>Department notices</h2>
+      <h2>Department desk</h2>
       <div className="panel">
         {notices.length === 0 && <p className="muted">No signed notices yet. They are sent when a result is published.</p>}
         {notices.map((notice) => <p key={notice.id}>{notice.status} · {notice.entityId}</p>)}
@@ -259,6 +319,7 @@ function Hub() {
   return (
     <>
       <h2>Scanning hub</h2>
+      <p className="lede">This desk watches sheet intake. Uploads themselves run from the scanning simulator.</p>
       <div className="panel">
         <p>Hubs upload answer sheets through the scanning simulator. A broken upload resumes from the last accepted sheet, and a repeated batch does not score the sheet again.</p>
         <p className="muted">Run scenario 7 from the scenario runner to see a hub stop halfway, resume, and a second hub send the same batch.</p>
@@ -279,20 +340,33 @@ function QrPage() {
       const text = await response.text();
       let parsed: any = null;
       try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
-      setBody(response.ok && parsed ? parsed : { error: parsed?.error ?? `This card could not be checked (${response.status}).` });
+      const offline = response.status >= 500
+        ? 'Board services are not running. Start the platform with docker compose, then check the card again.'
+        : `This card could not be checked (${response.status}).`;
+      setBody(response.ok && parsed ? parsed : { error: typeof parsed?.error === 'string' ? parsed.error : offline });
       navigate(`/qr/${next}`);
     } catch (err) {
       setBody({ error: err instanceof Error ? err.message : 'This card could not be checked.' });
     }
   }
   useEffect(() => { if (token && token !== 'demo') void check(token); }, [token]);
+  const valid = body && !body.error && body.valid !== false;
   return (
-    <div className="panel">
-      <h2>Admit card check</h2>
-      <p><Link to="/">Back</Link></p>
-      <label>QR token<input value={value} onChange={(event) => setValue(event.target.value)} /></label>
-      <button onClick={() => check()}>Check</button>
-      {body && <pre>{JSON.stringify(body, null, 2)}</pre>}
-    </div>
+    <BoardFrame notice="Public admit-card check. The code proves this card only.">
+      <section className="panel qr-card">
+        <p className="kicker">Public verification</p>
+        <h2>Check an admit card</h2>
+        <p className="muted">Enter the code printed on the card. A replaced or withdrawn card shows as invalid.</p>
+        <label>QR token<input value={value} onChange={(event) => setValue(event.target.value)} /></label>
+        <button onClick={() => check()}>Check card</button>
+        {body?.error && <p className="error" role="alert">{body.error}</p>}
+        {body && !body.error && (
+          <div className={valid ? 'verdict valid' : 'verdict invalid'}>
+            <p>{body.valid === false ? 'This card is not valid.' : 'Card on record.'}</p>
+            <pre>{JSON.stringify(body, null, 2)}</pre>
+          </div>
+        )}
+      </section>
+    </BoardFrame>
   );
 }

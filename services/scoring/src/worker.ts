@@ -141,7 +141,7 @@ async function onScore(payload: { sheetId: string }): Promise<void> {
     return;
   }
   const key = await prisma.answerKey.findFirst({
-    where: { shiftId: sheet.shiftId, status: { in: ['provisional', 'final'] } },
+    where: { examId: sheet.examId, shiftId: sheet.shiftId, status: { in: ['provisional', 'final'] } },
     orderBy: { version: 'desc' },
   });
   if (!key) throw new Error(`answer key not ready for ${sheet.shiftId}`);
@@ -151,7 +151,7 @@ async function onScore(payload: { sheetId: string }): Promise<void> {
 async function onRescore(payload: { shiftId: string; keyId: string }): Promise<void> {
   const key = await prisma.answerKey.findUnique({ where: { id: payload.keyId } });
   if (!key) throw new Error('missing key');
-  const sheets = await prisma.sheet.findMany({ where: { shiftId: payload.shiftId, status: { in: ['scored', 'queued'] } } });
+  const sheets = await prisma.sheet.findMany({ where: { examId: key.examId, shiftId: payload.shiftId, status: { in: ['scored', 'queued'] } } });
   for (const sheet of sheets) await writeScore(sheet, key);
   await recompute(key.examId, key.id);
 }

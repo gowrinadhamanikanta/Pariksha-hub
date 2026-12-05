@@ -35,23 +35,32 @@ app.post('/exams/:examId/shifts/:shiftId/keys', requireAdmin, async (req, res) =
     res.status(400).json({ error: 'questions_required', traceId: req.traceId });
     return;
   }
-  const key = await prisma.answerKey.create({
-    data: {
-      id: id(),
-      examId: req.params.examId,
-      shiftId: req.params.shiftId,
-      version: 1,
-      status: 'provisional',
-      questions: questions as unknown as Prisma.InputJsonValue,
-      reason: req.body?.reason ?? 'provisional key',
-    },
-  });
-  res.status(201).json({ keyId: key.id, version: key.version, traceId: req.traceId });
+  try {
+    const key = await prisma.answerKey.create({
+      data: {
+        id: id(),
+        examId: req.params.examId,
+        shiftId: req.params.shiftId,
+        version: 1,
+        status: 'provisional',
+        questions: questions as unknown as Prisma.InputJsonValue,
+        reason: req.body?.reason ?? 'provisional key',
+      },
+    });
+    res.status(201).json({ keyId: key.id, version: key.version, traceId: req.traceId });
+  } catch (error) {
+    if (!isUnique(error)) throw error;
+    const existing = await prisma.answerKey.findFirst({
+      where: { examId: req.params.examId, shiftId: req.params.shiftId, version: 1 },
+    });
+    res.status(200).json({ keyId: existing?.id, version: 1, duplicate: true, traceId: req.traceId });
+  }
 });
 
 app.post('/shifts/:shiftId/keys/revise', requireAdmin, async (req, res) => {
+  const examId = typeof req.body?.examId === 'string' ? req.body.examId : undefined;
   const current = await prisma.answerKey.findFirst({
-    where: { shiftId: req.params.shiftId, status: { in: ['provisional', 'final'] } },
+    where: { shiftId: req.params.shiftId, ...(examId ? { examId } : {}), status: { in: ['provisional', 'final'] } },
     orderBy: { version: 'desc' },
   });
   if (!current) {

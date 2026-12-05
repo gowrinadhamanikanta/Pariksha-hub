@@ -62,4 +62,13 @@ Run the lookup load test with:
 docker compose --profile tools run --rm load-test
 ```
 
-It prints requests per second, p95, and the concurrency where errors exceed 1 percent or p95 exceeds 500ms.
+It prints requests per second, p95, and the concurrency where errors exceed 1 percent or p95 exceeds 500ms. On this machine, against one published result, the read API did not cross that line:
+
+| Concurrency | Requests/second | p95 |
+| --- | --- | --- |
+| 5 | 170 | 60ms |
+| 20 | 315 | 124ms |
+| 50 | 353 | 224ms |
+| 100 | 434 | 341ms |
+
+Zero errors at each level. This is one result row on one laptop, not 20 lakh visitors. The first limit at real scale is Redis and the read-API process count, not scoring.

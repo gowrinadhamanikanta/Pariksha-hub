@@ -228,15 +228,16 @@ async function scenario7(): Promise<void> {
     rollNumber: `S7${index + 1}`,
     answers: questions.map((_, question) => (question === 5 && index % 2 === 0 ? 'B' : 'A')),
   }));
-  const first = await post(`${hub}/admin/upload`, { examId, hubId: 'hub-a', batchId: 'batch-1', sheets, stopAfter: 3 });
+  const batchId = `${examId}-batch`;
+  const first = await post(`${hub}/admin/upload`, { examId, hubId: 'hub-a', batchId, sheets, stopAfter: 3 });
   assert(first.sent === 3, `first slice sent ${first.sent}`);
-  const partial = await get(`${scoring}/batches/hub-a/batch-1`, auth);
+  const partial = await get(`${scoring}/batches/hub-a/${batchId}`, auth);
   assert(partial.sheets.length === 3, 'resume point should keep the first three sheets');
-  const rest = await post(`${hub}/admin/upload`, { examId, hubId: 'hub-a', batchId: 'batch-1', sheets, startAfter: 3 });
+  const rest = await post(`${hub}/admin/upload`, { examId, hubId: 'hub-a', batchId, sheets, startAfter: 3 });
   assert(rest.sent === 5 && rest.duplicates === 0, `resume sent ${rest.sent} duplicates ${rest.duplicates}`);
-  const resumed = await get(`${scoring}/batches/hub-a/batch-1`, auth);
+  const resumed = await get(`${scoring}/batches/hub-a/${batchId}`, auth);
   assert(resumed.sheets.length === 8, 'resumed batch should contain every sheet once');
-  const again = await post(`${hub}/admin/upload`, { examId, hubId: 'hub-b', batchId: 'batch-1', sheets });
+  const again = await post(`${hub}/admin/upload`, { examId, hubId: 'hub-b', batchId, sheets });
   assert(again.sent === 8 && again.duplicates === 8, `second hub should be all duplicates, got ${JSON.stringify(again)}`);
   const summary = await waitFor('scores', () => get(`${scoring}/exams/${examId}/scoring-summary`), (body) => (body.sheets?.scored ?? 0) === 8);
   assert(summary.scoreRows === 8, `scored twice or lost sheets: ${summary.scoreRows}`);
@@ -268,6 +269,7 @@ async function scenario10(): Promise<void> {
   const before = await get(`${scoring}/applications/${examId}-s1-0/marks`, auth);
   assert(before.versions.length === 1, 'provisional score missing');
   await post(`${scoring}/shifts/s1/keys/revise`, {
+    examId,
     reason: 'Revised after objections',
     changes: [
       { no: 1, correct: ['B'] },

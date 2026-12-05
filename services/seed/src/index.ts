@@ -69,6 +69,16 @@ async function main(): Promise<void> {
     preferences: ['d1', 'd2'],
     submittedAt: '2026-01-15T09:00:00.000Z',
   });
+  if (candidate.duplicate) {
+    console.log(JSON.stringify({
+      examId,
+      candidateApplicationId: candidate.applicationId,
+      rollNumber: candidate.rollNumber,
+      duplicate: true,
+      logins: 'password demo123 for every @demo.local account',
+    }));
+    return;
+  }
   const peer = await send(`${payments}/exams/${examId}/applications/bulk`, 'POST', {
     applicants: [{
       name: 'Karthik Menon',
