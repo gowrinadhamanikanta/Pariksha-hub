@@ -1,0 +1,4 @@
+CREATE DATABASE payments;
+CREATE DATABASE allocation;
+CREATE DATABASE scoring;
+CREATE DATABASE notifications;

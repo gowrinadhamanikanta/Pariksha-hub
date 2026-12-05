@@ -1,0 +1,312 @@
+x-backend: &backend
+  build: .
+  image: parikshahub-backend
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+
+x-env: &env
+  REDIS_URL: redis://redis:6379
+  RABBIT_URL: amqp://guest:guest@rabbitmq:5672
+  JWT_SECRET: demo-only-change-me
+  ADMIN_TOKEN: demo-admin
+  GATEWAY_SECRET: demo-gateway
+  DEPARTMENT_SECRET: demo-department
+  S3_ENDPOINT: http://minio:9000
+  S3_ACCESS_KEY: minio
+  S3_SECRET_KEY: minio-demo-secret
+  S3_BUCKET: pariksha
+  GATEWAY_URL: http://simulators:4010
+  SMS_URL: http://simulators:4011
+  WHATSAPP_URL: http://simulators:4012
+  DEPARTMENT_URL: http://simulators:4014
+  PAYMENTS_URL: http://payments-api:4001
+  ALLOCATION_URL: http://allocation-api:4002
+  SCORING_URL: http://scoring-api:4003
+  NOTIFICATIONS_URL: http://notifications-api:4004
+  READ_URL: http://read-api:4005
+  ALLOCATION_WORKER_URL: http://allocation-worker:4102
+  SCORING_WORKER_URL: http://scoring-worker:4103
+  PUBLIC_WEB_URL: http://localhost:8080
+
+x-health: &health
+  interval: 5s
+  timeout: 5s
+  retries: 30
+  start_period: 25s
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: pariksha
+      POSTGRES_PASSWORD: pariksha
+      POSTGRES_DB: postgres
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/01-databases.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pariksha -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: minio-demo-secret
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio:/data
+
+  payments-api:
+    <<: *backend
+    environment:
+      <<: *env
+      SERVICE_NAME: payments-api
+      PORT: 4001
+      DATABASE_URL: postgresql://pariksha:pariksha@postgres:5432/payments
+      PRISMA_SCHEMA: services/payments/prisma/schema.prisma
+      ENTRY: services/payments/src/index.ts
+    ports:
+      - "4001:4001"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+  payments-worker:
+    <<: *backend
+    environment:
+      <<: *env
+      SERVICE_NAME: payments-worker
+      PORT: 4101
+      DATABASE_URL: postgresql://pariksha:pariksha@postgres:5432/payments
+      PRISMA_SCHEMA: services/payments/prisma/schema.prisma
+      ENTRY: services/payments/src/worker.ts
+    ports:
+      - "4101:4101"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4101/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+  allocation-api:
+    <<: *backend
+    environment:
+      <<: *env
+      SERVICE_NAME: allocation-api
+      PORT: 4002
+      DATABASE_URL: postgresql://pariksha:pariksha@postgres:5432/allocation
+      PRISMA_SCHEMA: services/allocation/prisma/schema.prisma
+      ENTRY: services/allocation/src/index.ts
+    ports:
+      - "4002:4002"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4002/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+  allocation-worker:
+    <<: *backend
+    environment:
+      <<: *env
+      SERVICE_NAME: allocation-worker
+      PORT: 4102
+      DATABASE_URL: postgresql://pariksha:pariksha@postgres:5432/allocation
+      PRISMA_SCHEMA: services/allocation/prisma/schema.prisma
+      ENTRY: services/allocation/src/worker.ts
+    ports:
+      - "4102:4102"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4102/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+  scoring-api:
+    <<: *backend
+    environment:
+      <<: *env
+      SERVICE_NAME: scoring-api
+      PORT: 4003
+      DATABASE_URL: postgresql://pariksha:pariksha@postgres:5432/scoring
+      PRISMA_SCHEMA: services/scoring/prisma/schema.prisma
+      ENTRY: services/scoring/src/index.ts
+    ports:
+      - "4003:4003"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4003/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+  scoring-worker:
+    <<: *backend
+    environment:
+      <<: *env
+      SERVICE_NAME: scoring-worker
+      PORT: 4103
+      DATABASE_URL: postgresql://pariksha:pariksha@postgres:5432/scoring
+      PRISMA_SCHEMA: services/scoring/prisma/schema.prisma
+      ENTRY: services/scoring/src/worker.ts
+    ports:
+      - "4103:4103"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4103/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+  notifications-api:
+    <<: *backend
+    environment:
+      <<: *env
+      SERVICE_NAME: notifications-api
+      PORT: 4004
+      DATABASE_URL: postgresql://pariksha:pariksha@postgres:5432/notifications
+      PRISMA_SCHEMA: services/notifications/prisma/schema.prisma
+      ENTRY: services/notifications/src/index.ts
+    ports:
+      - "4004:4004"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4004/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+  notifications-worker:
+    <<: *backend
+    environment:
+      <<: *env
+      SERVICE_NAME: notifications-worker
+      PORT: 4104
+      DATABASE_URL: postgresql://pariksha:pariksha@postgres:5432/notifications
+      PRISMA_SCHEMA: services/notifications/prisma/schema.prisma
+      ENTRY: services/notifications/src/worker.ts
+    ports:
+      - "4104:4104"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4104/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+  read-api:
+    <<: *backend
+    environment:
+      <<: *env
+      SERVICE_NAME: read-api
+      PORT: 4005
+      ENTRY: services/read-api/src/index.ts
+    ports:
+      - "4005:4005"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4005/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+  simulators:
+    <<: *backend
+    environment:
+      <<: *env
+      SERVICE_NAME: simulators
+      ENTRY: simulators/src/index.ts
+    ports:
+      - "4010:4010"
+      - "4011:4011"
+      - "4012:4012"
+      - "4013:4013"
+      - "4014:4014"
+    healthcheck:
+      <<: *health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4010/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+  seed:
+    <<: *backend
+    restart: "no"
+    environment:
+      <<: *env
+      SERVICE_NAME: seed
+      ENTRY: services/seed/src/index.ts
+    depends_on:
+      payments-api:
+        condition: service_healthy
+      payments-worker:
+        condition: service_healthy
+      allocation-api:
+        condition: service_healthy
+      allocation-worker:
+        condition: service_healthy
+      scoring-api:
+        condition: service_healthy
+      scoring-worker:
+        condition: service_healthy
+      notifications-api:
+        condition: service_healthy
+      notifications-worker:
+        condition: service_healthy
+      read-api:
+        condition: service_healthy
+      simulators:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    ports:
+      - "8080:80"
+    depends_on:
+      - payments-api
+      - allocation-api
+      - scoring-api
+      - notifications-api
+      - read-api
+      - simulators
+
+  scenario-runner:
+    <<: *backend
+    profiles: ["tools"]
+    restart: "no"
+    environment:
+      <<: *env
+      SERVICE_NAME: scenario-runner
+      ENTRY: scenario-runner/src/index.ts
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+  load-test:
+    <<: *backend
+    profiles: ["tools"]
+    restart: "no"
+    environment:
+      <<: *env
+      SERVICE_NAME: load-test
+      ENTRY: load-test/src/index.ts
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
+  minio:

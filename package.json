@@ -1,0 +1,56 @@
+{
+  "name": "parikshahub",
+  "private": true,
+  "version": "1.0.0",
+  "description": "ParikshaHub take-home: exam platform from application to result.",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prisma:generate": "prisma generate --schema services/payments/prisma/schema.prisma && prisma generate --schema services/allocation/prisma/schema.prisma && prisma generate --schema services/scoring/prisma/schema.prisma && prisma generate --schema services/notifications/prisma/schema.prisma",
+    "payments": "tsx services/payments/src/index.ts",
+    "payments:worker": "tsx services/payments/src/worker.ts",
+    "allocation": "tsx services/allocation/src/index.ts",
+    "allocation:worker": "tsx services/allocation/src/worker.ts",
+    "scoring": "tsx services/scoring/src/index.ts",
+    "scoring:worker": "tsx services/scoring/src/worker.ts",
+    "notifications": "tsx services/notifications/src/index.ts",
+    "notifications:worker": "tsx services/notifications/src/worker.ts",
+    "read": "tsx services/read-api/src/index.ts",
+    "simulators": "tsx simulators/src/index.ts",
+    "seed": "tsx services/seed/src/index.ts",
+    "scenario": "tsx scenario-runner/src/index.ts",
+    "load": "tsx load-test/src/index.ts",
+    "web": "npm --prefix apps/web run dev",
+    "web:build": "npm --prefix apps/web run build"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.716.0",
+    "@prisma/client": "^6.19.0",
+    "amqplib": "^0.10.5",
+    "cors": "^2.8.5",
+    "decimal.js": "^10.5.0",
+    "express": "^4.21.2",
+    "ioredis": "^5.4.2",
+    "pdf-lib": "^1.17.1",
+    "qrcode": "^1.5.4",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/amqplib": "^0.10.6",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.5",
+    "@types/qrcode": "^1.5.5",
+    "prisma": "^6.19.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^2.1.8"
+  },
+  "allowScripts": {
+    "@prisma/client@6.19.3": true,
+    "prisma@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "esbuild@0.28.2": true,
+    "esbuild@0.21.5": true
+  }
+}

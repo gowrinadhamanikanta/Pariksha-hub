@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.tools/
+apps/web/dist/
+services/**/src/generated/
+*.log
+.env
+.DS_Store
+coverage/
