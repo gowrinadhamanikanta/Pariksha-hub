@@ -1,0 +1,255 @@
+openapi: 3.0.3
+info:
+  title: ParikshaHub
+  version: "1.0.0"
+  description: |
+    Public and department-facing HTTP API. Admin routes accept either an admin
+    bearer token or the demo header `X-Admin-Token`. Candidate routes require
+    the candidate's own bearer token.
+servers:
+  - url: http://localhost:8080
+    description: Web gateway
+paths:
+  /api/payments/login:
+    post:
+      summary: Log in with a demo account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        "200":
+          description: Bearer token
+  /api/payments/me/applications:
+    get:
+      summary: Applications for the signed-in candidate
+      responses:
+        "200": { description: Applications and payment status }
+  /api/payments/applications/{id}:
+    get:
+      summary: One application, its payment, callbacks, and ledger count
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200": { description: Application view }
+        "403": { description: Another candidate's application }
+  /api/payments/applications/{id}/pay:
+    post:
+      summary: Start the exam-fee charge. Confirmation arrives by callback or status query.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "202": { description: Pending, possibly because the gateway timed out }
+  /api/payments/callbacks/gateway:
+    post:
+      summary: Payment gateway callback
+      parameters:
+        - in: header
+          name: X-Gateway-Secret
+          schema: { type: string }
+          required: true
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId, chargeId, status]
+              properties:
+                eventId: { type: string }
+                chargeId: { type: string }
+                status: { type: string, enum: [success, failed, pending] }
+      responses:
+        "200": { description: Captured once, or duplicate }
+  /api/payments/applications/{id}/objections:
+    post:
+      summary: File a ₹100 objection
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "201": { description: Objection created }
+  /api/payments/objections/{id}/decision:
+    post:
+      summary: Uphold or reject an objection. An upheld objection is refunded once.
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200": { description: Decision }
+  /api/allocation/exams/{examId}/runs:
+    post:
+      summary: Snapshot eligible candidates and queue an allocation run
+      parameters:
+        - $ref: "#/components/parameters/examId"
+      responses:
+        "202": { description: Run queued }
+  /api/allocation/runs/{id}/rerun:
+    post:
+      summary: Recompute the stored input and compare it to the stored seats
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200": { description: Identical flag and violations }
+  /api/allocation/exams/{examId}/centres/{centreId}/cancel:
+    post:
+      summary: Move only the candidates at this centre
+      parameters:
+        - $ref: "#/components/parameters/examId"
+        - in: path
+          name: centreId
+          required: true
+          schema: { type: string }
+      responses:
+        "202": { description: Cancellation queued }
+  /api/allocation/exams/{examId}/admit-cards:
+    post:
+      summary: Queue one admit card per current seat
+      parameters:
+        - $ref: "#/components/parameters/examId"
+      responses:
+        "202": { description: Jobs queued }
+  /api/allocation/applications/{applicationId}/admit-card:
+    get:
+      summary: Admit card status for one candidate
+      parameters:
+        - in: path
+          name: applicationId
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: ready or pending }
+  /api/allocation/public/qr/{token}:
+    get:
+      summary: Public QR check. No phone, photo, or date of birth.
+      parameters:
+        - in: path
+          name: token
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Validity, centre, shift, roll number }
+  /api/scoring/batches:
+    post:
+      summary: Open a scanning batch
+      responses:
+        "201": { description: Batch }
+  /api/scoring/batches/{hubId}/{batchId}/sheets/{seq}:
+    put:
+      summary: Upload one sheet. The same hub batch sequence or the same candidate and shift is a duplicate.
+      parameters:
+        - in: path
+          name: hubId
+          required: true
+          schema: { type: string }
+        - in: path
+          name: batchId
+          required: true
+          schema: { type: string }
+        - in: path
+          name: seq
+          required: true
+          schema: { type: integer }
+      responses:
+        "201": { description: Stored }
+        "200": { description: Duplicate }
+  /api/scoring/shifts/{shiftId}/keys/revise:
+    post:
+      summary: Publish a new answer-key version and queue rescoring
+      parameters:
+        - in: path
+          name: shiftId
+          required: true
+          schema: { type: string }
+      responses:
+        "202": { description: Revision queued }
+  /api/scoring/applications/{applicationId}/marks:
+    get:
+      summary: Provisional and revised marks, with the question-level explanation
+      parameters:
+        - in: path
+          name: applicationId
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Versions, changes, normalisation }
+        "403": { description: Not this candidate }
+  /api/scoring/exams/{examId}/publications:
+    post:
+      summary: Publish when every sheet is scored. Hidden until publishAt.
+      parameters:
+        - $ref: "#/components/parameters/examId"
+      responses:
+        "201": { description: Revision stored in the read model }
+        "409": { description: Sheets still waiting }
+  /api/read/results/{applicationId}:
+    get:
+      summary: Published result from the read model
+      parameters:
+        - in: path
+          name: applicationId
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Rank and marks }
+        "403": { description: Before the announced minute }
+        "404": { description: Not published }
+  /api/read/results/lookup:
+    post:
+      summary: Candidate lookup by roll number and date of birth
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                rollNumber: { type: string }
+                dob: { type: string }
+      responses:
+        "200": { description: That candidate's result only }
+        "404": { description: No match }
+  /api/read/qr/{token}:
+    get:
+      summary: QR check served from the read model
+      parameters:
+        - in: path
+          name: token
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Validity }
+  /api/notifications/department-notices:
+    get:
+      summary: Signed notices this board has attempted to deliver
+      responses:
+        "200": { description: Notices }
+  /hooks:
+    post:
+      summary: Department endpoint on the department simulator
+      description: Verify `X-Pariksha-Signature` as documented in docs/events.md.
+      parameters:
+        - in: header
+          name: X-Pariksha-Signature
+          schema: { type: string }
+          required: true
+      responses:
+        "200": { description: Accepted }
+        "401": { description: Bad signature }
+        "503": { description: Endpoint is down }
+components:
+  parameters:
+    id:
+      in: path
+      name: id
+      required: true
+      schema: { type: string }
+    examId:
+      in: path
+      name: examId
+      required: true
+      schema: { type: string }
