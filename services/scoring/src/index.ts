@@ -274,12 +274,13 @@ app.post('/exams/:examId/normalise', requireAdmin, async (req, res) => {
 
 app.get('/exams/:examId/scoring-summary', requireAdmin, async (req, res) => {
   const sheets = await prisma.sheet.groupBy({ by: ['status'], where: { examId: req.params.examId }, _count: { _all: true } });
-  const norm = await prisma.normVersion.findFirst({ where: { examId: req.params.examId }, orderBy: { version: 'desc' } });
   const scores = await prisma.scoreRow.count({ where: { examId: req.params.examId } });
+  const latest = await latestScoresForExam(req.params.examId);
+  const applied = latest.length === 0 ? 0 : Math.min(...latest.map((score) => score.normVersion));
   res.json({
     sheets: Object.fromEntries(sheets.map((row) => [row.status, row._count?._all ?? 0])),
     scoreRows: scores,
-    normVersion: norm?.version ?? 0,
+    normVersion: applied,
     traceId: req.traceId,
   });
 });
@@ -314,6 +315,8 @@ app.get('/applications/:applicationId/marks', requireUser(['candidate', 'admin',
       raw: quartersToRaw(current.rawQuarters),
       wrongCount: countWrong(current.details),
       normalisation: computed.byId[current.id] ?? quartersToRaw(current.rawQuarters),
+      normalised: current.normalised,
+      normVersion: current.normVersion,
     }] : [],
     changes,
     traceId: req.traceId,
