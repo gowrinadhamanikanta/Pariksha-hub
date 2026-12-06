@@ -2,6 +2,7 @@ import { Prisma, PrismaClient } from './generated';
 import {
   compareMerit,
   explainScoreChange,
+  normaliseExam,
   quartersToRaw,
   reviseKey,
   type KeyChange,
@@ -59,15 +60,43 @@ app.post('/exams/:examId/shifts/:shiftId/keys', requireAdmin, async (req, res) =
 
 app.post('/shifts/:shiftId/keys/revise', requireAdmin, async (req, res) => {
   const examId = typeof req.body?.examId === 'string' ? req.body.examId : undefined;
+  const changes = Array.isArray(req.body?.changes) ? req.body.changes as KeyChange[] : [];
+  const summary = revisionSummary(changes);
+  if (!summary) {
+    res.status(400).json({
+      error: 'invalid_changes',
+      message: 'The answer key was not revised. Enter a question number and a revised answer.',
+      traceId: req.traceId,
+    });
+    return;
+  }
   const current = await prisma.answerKey.findFirst({
     where: { shiftId: req.params.shiftId, ...(examId ? { examId } : {}), status: { in: ['provisional', 'final'] } },
     orderBy: { version: 'desc' },
   });
   if (!current) {
-    res.status(404).json({ error: 'key_not_found', traceId: req.traceId });
+    res.status(404).json({
+      error: 'key_not_found',
+      message: 'The answer key was not revised. No answer key exists for this shift.',
+      traceId: req.traceId,
+    });
     return;
   }
-  const questions = reviseKey(current.questions as QuestionKey[], (req.body?.changes ?? []) as KeyChange[]);
+  let questions: QuestionKey[];
+  try {
+    questions = reviseKey(current.questions as QuestionKey[], changes);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : '';
+    const unknown = detail.startsWith('unknown question ');
+    res.status(400).json({
+      error: unknown ? 'unknown_question' : 'revision_failed',
+      message: unknown
+        ? `The answer key was not revised. Question ${detail.slice('unknown question '.length)} is not on this key.`
+        : 'The answer key was not revised.',
+      traceId: req.traceId,
+    });
+    return;
+  }
   const created = await prisma.$transaction(async (tx) => {
     await tx.answerKey.update({ where: { id: current.id }, data: { status: 'superseded' } });
     const next = await tx.answerKey.create({
@@ -103,8 +132,29 @@ app.post('/shifts/:shiftId/keys/revise', requireAdmin, async (req, res) => {
     });
     return next;
   });
-  res.status(202).json({ keyId: created.id, version: created.version, traceId: req.traceId });
+  res.status(202).json({
+    keyId: created.id,
+    version: created.version,
+    message: `Answer key revised. ${summary}`,
+    traceId: req.traceId,
+  });
 });
+
+function revisionSummary(changes: KeyChange[]): string | null {
+  if (changes.length === 0) return null;
+  const lines: string[] = [];
+  for (const change of changes) {
+    if (!change || !Number.isInteger(change.no) || change.no < 1) return null;
+    if (change.drop) {
+      lines.push(`Question ${change.no} was dropped.`);
+      continue;
+    }
+    if (!Array.isArray(change.correct) || change.correct.length === 0) return null;
+    if (change.correct.some((answer) => typeof answer !== 'string' || answer.trim() === '')) return null;
+    lines.push(`Question ${change.no} is now ${change.correct.join(', ')}.`);
+  }
+  return lines.join(' ');
+}
 
 app.post('/batches', requireUser(['hub', 'admin']), async (req, res) => {
   const { hubId, batchId, examId, total } = req.body ?? {};
@@ -251,29 +301,46 @@ app.get('/applications/:applicationId/marks', requireUser(['candidate', 'admin',
   const changes = latest && previous
     ? explainScoreChange(previous.details as ScoreDetail[], latest.details as ScoreDetail[])
     : [];
-  const norms = latest
-    ? await prisma.normVersion.findMany({ where: { examId: latest.examId }, orderBy: { version: 'asc' } })
-    : [];
+  const currentScores = latest ? await latestScoresForExam(latest.examId) : [];
+  const computed = normaliseExam(currentScores.map((score) => ({
+    id: score.id,
+    shiftId: score.shiftId,
+    rawQuarters: score.rawQuarters,
+  })));
+  const current = latest && currentScores.find((score) => score.applicationId === req.params.applicationId);
   res.json({
     official: false,
-    versions: scores.map((score) => ({
-      keyVersion: score.keyVersion,
-      normVersion: score.normVersion,
-      raw: quartersToRaw(score.rawQuarters),
-      normalised: score.normalised,
-      wrongCount: score.wrongCount,
-      details: score.details,
-    })),
+    versions: current ? [{
+      raw: quartersToRaw(current.rawQuarters),
+      wrongCount: countWrong(current.details),
+      normalisation: computed.byId[current.id] ?? quartersToRaw(current.rawQuarters),
+    }] : [],
     changes,
-    normalisation: norms.map((norm) => ({
-      version: norm.version,
-      overallMean: norm.overallMean,
-      overallSd: norm.overallSd,
-      shiftStats: norm.shiftStats,
-    })),
     traceId: req.traceId,
   });
 });
+
+function countWrong(details: unknown): number {
+  if (!Array.isArray(details)) return 0;
+  return details.filter((detail) => {
+    return Boolean(detail) && typeof detail === 'object' && (detail as ScoreDetail).outcome === 'wrong';
+  }).length;
+}
+
+async function latestScoresForExam(examId: string) {
+  const rows = await prisma.scoreRow.findMany({
+    where: { examId },
+    orderBy: [{ sheetId: 'asc' }, { keyVersion: 'desc' }],
+  });
+  const seen = new Set<string>();
+  const latest = [];
+  for (const row of rows) {
+    if (seen.has(row.sheetId)) continue;
+    seen.add(row.sheetId);
+    latest.push(row);
+  }
+  return latest;
+}
 
 app.get('/alerts', requireUser(['reviewer', 'admin']), async (_req, res) => {
   const alerts = await prisma.alert.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });

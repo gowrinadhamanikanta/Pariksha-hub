@@ -1,5 +1,24 @@
 export const EXAM_FEE_PAISE = 50_000;
 export const OBJECTION_FEE_PAISE = 10_000;
+export const WAIVER_INCOME_RUPEES = 250_000;
+
+export type FeeProfile = {
+  gender: 'female' | 'male' | 'other';
+  category: 'general' | 'obc' | 'sc' | 'st' | 'ews';
+  disability: 'none' | 'ground_floor' | 'scribe';
+  annualIncome: number;
+};
+
+/** The board waives the ₹500 fee when any one of these conditions holds. */
+export function examFee(profile: FeeProfile): { waived: boolean; amountPaise: number; reasons: string[] } {
+  const reasons: string[] = [];
+  if (profile.disability !== 'none') reasons.push('Person with disability');
+  if (profile.category === 'sc' || profile.category === 'st') reasons.push('Scheduled Caste or Scheduled Tribe');
+  if (profile.gender === 'female') reasons.push('Woman candidate');
+  if (profile.annualIncome <= WAIVER_INCOME_RUPEES) reasons.push('Annual family income at or below ₹2,50,000');
+  const waived = reasons.length > 0;
+  return { waived, amountPaise: waived ? 0 : EXAM_FEE_PAISE, reasons };
+}
 
 export type PaymentStatus = 'pending' | 'captured' | 'waived' | 'needs_review';
 export type GatewayView = 'success' | 'failed' | 'pending' | 'unknown';

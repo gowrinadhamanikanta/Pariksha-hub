@@ -9,7 +9,7 @@ import {
   type CentreInput,
   type ShiftInput,
 } from './allocation';
-import { decidePayment, decideRefund } from './payment';
+import { decidePayment, decideRefund, examFee } from './payment';
 import { compareMerit, explainScoreChange, normaliseExam, reviseKey, scoreSheet } from './scoring';
 
 const shifts: ShiftInput[] = [
@@ -55,6 +55,18 @@ describe('payments', () => {
     const decision = decidePayment({ current: 'captured', callback: 'success', query: 'failed' });
     expect(decision.capture).toBe(false);
     expect(decision.status).toBe('captured');
+  });
+
+  it('waives the fee for disability, SC or ST, women, or income at or below ₹2,50,000', () => {
+    expect(examFee({ gender: 'male', category: 'general', disability: 'none', annualIncome: 400_000 })).toMatchObject({
+      waived: false,
+      amountPaise: 50_000,
+      reasons: [],
+    });
+    expect(examFee({ gender: 'female', category: 'general', disability: 'none', annualIncome: 400_000 }).waived).toBe(true);
+    expect(examFee({ gender: 'male', category: 'sc', disability: 'none', annualIncome: 400_000 }).waived).toBe(true);
+    expect(examFee({ gender: 'male', category: 'general', disability: 'scribe', annualIncome: 400_000 }).waived).toBe(true);
+    expect(examFee({ gender: 'male', category: 'general', disability: 'none', annualIncome: 250_000 }).amountPaise).toBe(0);
   });
 
   it('refunds an upheld objection exactly once', () => {

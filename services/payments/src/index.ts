@@ -4,6 +4,7 @@ import {
   OBJECTION_FEE_PAISE,
   decidePayment,
   decideRefund,
+  examFee,
   type GatewayView,
   type PaymentStatus,
 } from '../../../packages/domain/src';
@@ -183,6 +184,159 @@ app.post('/login', async (req, res) => {
   res.json({ token, role: user.role, email: user.email, applicantId: user.applicantId, traceId: req.traceId });
 });
 
+app.post('/forgot-password', async (req, res) => {
+  const parsed = z.object({
+    email: z.string().email(),
+    password: z.string().min(6),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_login', traceId: req.traceId });
+    return;
+  }
+  const email = parsed.data.email.toLowerCase();
+  const user = await prisma.user.findUnique({ where: { email } });
+  if (!user) {
+    res.status(404).json({ error: 'unknown_user', traceId: req.traceId });
+    return;
+  }
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { passwordHash: hashPassword(parsed.data.password) },
+  });
+  res.json({ updated: true, traceId: req.traceId });
+});
+
+const DISTRICTS = ['d1', 'd2', 'd3'] as const;
+
+function realDob(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  if (year < 1940) return null;
+  return date;
+}
+
+const registerSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  phone: z.string().regex(/^[6-9]\d{9}$/),
+  email: z.string().trim().email(),
+  password: z.string().min(6).max(72),
+  gender: z.enum(['female', 'male', 'other']),
+  category: z.enum(['general', 'obc', 'sc', 'st', 'ews']),
+  annualIncome: z.number().int().min(0).max(100_000_000),
+  disability: z.enum(['none', 'ground_floor', 'scribe']),
+  preferences: z.array(z.enum(DISTRICTS)).min(1).max(3),
+}).superRefine((value, ctx) => {
+  if (new Set(value.preferences).size !== value.preferences.length) {
+    ctx.addIssue({ code: 'custom', path: ['preferences'], message: 'duplicate' });
+  }
+});
+
+app.post('/register', async (req, res) => {
+  const parsed = registerSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'invalid_registration', traceId: req.traceId });
+    return;
+  }
+  const today = await now(redis);
+  const dob = realDob(parsed.data.dob);
+  const adult = new Date(today);
+  adult.setUTCFullYear(adult.getUTCFullYear() - 18);
+  if (!dob || dob.getTime() > adult.getTime()) {
+    res.status(400).json({ error: 'invalid_registration', traceId: req.traceId });
+    return;
+  }
+  const email = parsed.data.email.toLowerCase();
+  const taken = await prisma.user.findUnique({ where: { email } });
+  if (taken) {
+    res.status(409).json({ error: 'email_taken', traceId: req.traceId });
+    return;
+  }
+  const fee = examFee(parsed.data);
+  const examId = 'demo';
+  const applicantId = id();
+  const applicationId = id();
+  const userId = id();
+  const passwordHash = hashPassword(parsed.data.password);
+  const applicant = {
+    id: applicantId,
+    name: parsed.data.name.trim(),
+    dob: parsed.data.dob,
+    phone: parsed.data.phone,
+    photoKey: `photos/${applicantId}.svg`,
+    gender: parsed.data.gender,
+    category: parsed.data.category,
+    annualIncome: parsed.data.annualIncome,
+    feeWaiver: fee.waived,
+    disability: parsed.data.disability,
+  };
+  try {
+    const saved = await prisma.$transaction(async (tx) => {
+      const applicationNo = await nextApplicationNo(tx);
+      const serial = (await tx.application.count({ where: { examId } })) + 1;
+      const application = {
+        id: applicationId,
+        applicantId,
+        examId,
+        preferences: parsed.data.preferences,
+        submittedAt: today,
+        status: fee.waived ? 'eligible' : 'submitted',
+        rollNumber: `R${String(serial).padStart(6, '0')}`,
+        applicationNo,
+      };
+      await tx.applicant.create({ data: applicant });
+      await tx.application.create({ data: application });
+      if (fee.waived) {
+        await tx.payment.create({
+          data: { id: id(), applicationId, purpose: 'exam_fee', amountPaise: 0, status: 'waived' },
+        });
+        await tx.outbox.create({
+          data: eligibleData({
+            application: { ...application, preferences: parsed.data.preferences },
+            applicant,
+            traceId: req.traceId,
+          }),
+        });
+      }
+      await tx.user.create({
+        data: {
+          id: userId,
+          email,
+          role: 'candidate',
+          applicantId,
+          passwordHash,
+        },
+      });
+      return { applicationNo, rollNumber: application.rollNumber };
+    });
+    const token = signToken({ sub: userId, email, role: 'candidate', applicantId }, jwtSecret());
+    res.status(201).json({
+      token,
+      role: 'candidate',
+      email,
+      applicantId,
+      applicationId,
+      applicationNo: saved.applicationNo,
+      rollNumber: saved.rollNumber,
+      feeWaiver: fee.waived,
+      amountPaise: fee.amountPaise,
+      waiverReasons: fee.reasons,
+      traceId: req.traceId,
+    });
+  } catch (error) {
+    if (isUnique(error)) {
+      res.status(409).json({ error: 'email_taken', traceId: req.traceId });
+      return;
+    }
+    throw error;
+  }
+});
+
 app.post('/admin/users', requireAdmin, async (req, res) => {
   const parsed = z.object({
     email: z.string().email(),
@@ -208,6 +362,17 @@ app.post('/admin/users', requireAdmin, async (req, res) => {
   res.json({ id: saved.id, email: saved.email, role: saved.role, applicantId: saved.applicantId });
 });
 
+async function nextApplicationNo(tx: Prisma.TransactionClient): Promise<string> {
+  const rows = await tx.$queryRaw<Array<{ n: bigint }>>`SELECT nextval('application_no_seq') AS n`;
+  return `APP${String(rows[0].n).padStart(6, '0')}`;
+}
+
+async function findApplication(key: string) {
+  const code = key.trim().toUpperCase();
+  if (code.startsWith('APP')) return prisma.application.findUnique({ where: { applicationNo: code } });
+  return prisma.application.findUnique({ where: { id: key } });
+}
+
 const applicantSchema = z.object({
   name: z.string().min(1),
   dob: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
@@ -225,6 +390,7 @@ app.post('/exams/:examId/applications/bulk', requireAdmin, async (req, res) => {
     return;
   }
   const created: string[] = [];
+  const applicationNos: string[] = [];
   let serial = await prisma.application.count({ where: { examId: req.params.examId } });
   for (const row of parsed.data.applicants) {
     serial += 1;
@@ -241,41 +407,43 @@ app.post('/exams/:examId/applications/bulk', requireAdmin, async (req, res) => {
       feeWaiver: row.feeWaiver,
       disability: row.disability,
     };
-    const application = {
-      id: applicationId,
-      applicantId,
-      examId: req.params.examId,
-      preferences: row.preferences,
-      submittedAt,
-      status: row.feeWaiver ? 'eligible' : 'submitted',
-      rollNumber,
-    };
-    const writes: Prisma.PrismaPromise<unknown>[] = [
-      prisma.applicant.create({ data: applicant }),
-      prisma.application.create({ data: application }),
-    ];
-    if (row.feeWaiver) {
-      writes.push(prisma.payment.create({
-        data: {
-          id: id(),
-          applicationId,
-          purpose: 'exam_fee',
-          amountPaise: 0,
-          status: 'waived',
-        },
-      }));
-      writes.push(prisma.outbox.create({
-        data: eligibleData({
-          application: { ...application, preferences: row.preferences },
-          applicant,
-          traceId: req.traceId,
-        }),
-      }));
-    }
-    await prisma.$transaction(writes);
+    await prisma.$transaction(async (tx) => {
+      const applicationNo = await nextApplicationNo(tx);
+      const application = {
+        id: applicationId,
+        applicantId,
+        examId: req.params.examId,
+        preferences: row.preferences,
+        submittedAt,
+        status: row.feeWaiver ? 'eligible' : 'submitted',
+        rollNumber,
+        applicationNo,
+      };
+      await tx.applicant.create({ data: applicant });
+      await tx.application.create({ data: application });
+      if (row.feeWaiver) {
+        await tx.payment.create({
+          data: {
+            id: id(),
+            applicationId,
+            purpose: 'exam_fee',
+            amountPaise: 0,
+            status: 'waived',
+          },
+        });
+        await tx.outbox.create({
+          data: eligibleData({
+            application: { ...application, preferences: row.preferences },
+            applicant,
+            traceId: req.traceId,
+          }),
+        });
+      }
+      applicationNos.push(applicationNo);
+    });
     created.push(applicationId);
   }
-  res.status(201).json({ created: created.length, applicationIds: created, traceId: req.traceId });
+  res.status(201).json({ created: created.length, applicationIds: created, applicationNos, traceId: req.traceId });
 });
 
 app.post('/dev/applicants', requireAdmin, async (req, res) => {
@@ -311,6 +479,7 @@ app.post('/dev/applicants', requireAdmin, async (req, res) => {
       res.status(200).json({
         applicantId: existing.id,
         applicationId: application.id,
+        applicationNo: application.applicationNo,
         rollNumber: application.rollNumber,
         duplicate: true,
         traceId: req.traceId,
@@ -330,16 +499,18 @@ app.post('/dev/applicants', requireAdmin, async (req, res) => {
     feeWaiver: parsed.data.feeWaiver,
     disability: parsed.data.disability,
   };
-  const application = {
-    id: applicationId,
-    applicantId,
-    examId: parsed.data.examId,
-    preferences: parsed.data.preferences,
-    submittedAt: new Date(parsed.data.submittedAt),
-    status: parsed.data.feeWaiver ? 'eligible' : 'submitted',
-    rollNumber: `R${String(serial).padStart(6, '0')}`,
-  };
-  await prisma.$transaction(async (tx) => {
+  const saved = await prisma.$transaction(async (tx) => {
+    const applicationNo = await nextApplicationNo(tx);
+    const application = {
+      id: applicationId,
+      applicantId,
+      examId: parsed.data.examId,
+      preferences: parsed.data.preferences,
+      submittedAt: new Date(parsed.data.submittedAt),
+      status: parsed.data.feeWaiver ? 'eligible' : 'submitted',
+      rollNumber: `R${String(serial).padStart(6, '0')}`,
+      applicationNo,
+    };
     await tx.applicant.create({ data: applicant });
     await tx.application.create({ data: application });
     if (parsed.data.feeWaiver) {
@@ -361,8 +532,9 @@ app.post('/dev/applicants', requireAdmin, async (req, res) => {
         passwordHash: hashPassword(parsed.data.password),
       },
     });
+    return { rollNumber: application.rollNumber, applicationNo };
   });
-  res.status(201).json({ applicantId, applicationId, rollNumber: application.rollNumber, traceId: req.traceId });
+  res.status(201).json({ applicantId, applicationId, applicationNo: saved.applicationNo, rollNumber: saved.rollNumber, traceId: req.traceId });
 });
 
 app.get('/me/applications', requireUser(['candidate', 'admin', 'helpdesk']), async (req, res) => {
@@ -382,8 +554,29 @@ app.get('/me/applications', requireUser(['candidate', 'admin', 'helpdesk']), asy
   });
 });
 
+app.get('/exams/:examId/applications', requireAdmin, async (req, res) => {
+  const applications = await prisma.application.findMany({
+    where: { examId: req.params.examId },
+    orderBy: { applicationNo: 'asc' },
+  });
+  const applicants = await prisma.applicant.findMany({
+    where: { id: { in: applications.map((row) => row.applicantId) } },
+  });
+  const names = new Map(applicants.map((row) => [row.id, row.name]));
+  res.json({
+    applications: applications.map((row) => ({
+      applicationId: row.id,
+      applicationNo: row.applicationNo,
+      rollNumber: row.rollNumber,
+      name: names.get(row.applicantId) ?? '',
+      status: row.status,
+    })),
+    traceId: req.traceId,
+  });
+});
+
 app.get('/applications/:id', requireUser(['candidate', 'admin', 'helpdesk']), async (req, res) => {
-  const application = await prisma.application.findUnique({ where: { id: req.params.id } });
+  const application = await findApplication(req.params.id);
   if (!application) {
     res.status(404).json({ error: 'not_found', traceId: req.traceId });
     return;
@@ -467,6 +660,47 @@ app.post('/applications/:id/pay', requireUser(['candidate', 'admin']), async (re
     clearTimeout(timer);
     res.status(202).json({ status: 'pending', chargeId, timedOut: true, traceId: req.traceId });
   }
+});
+
+app.post('/applications/:id/pay/demo', requireUser(['candidate', 'admin']), async (req, res) => {
+  const application = await findApplication(req.params.id);
+  if (!application) {
+    res.status(404).json({ error: 'not_found', traceId: req.traceId });
+    return;
+  }
+  if (req.user?.role === 'candidate' && req.user.applicantId !== application.applicantId) {
+    res.status(403).json({ error: 'forbidden', traceId: req.traceId });
+    return;
+  }
+  const existing = await prisma.payment.findUnique({ where: { applicationId: application.id } });
+  if (existing?.status === 'captured' || existing?.status === 'waived') {
+    res.json({ status: existing.status, amountPaise: existing.amountPaise, duplicate: true, traceId: req.traceId });
+    return;
+  }
+  const chargeId = existing?.gatewayChargeId ?? id();
+  if (!existing) {
+    await prisma.payment.create({
+      data: {
+        id: id(),
+        applicationId: application.id,
+        purpose: 'exam_fee',
+        amountPaise: EXAM_FEE_PAISE,
+        status: 'pending',
+        gatewayChargeId: chargeId,
+      },
+    });
+  } else if (!existing.gatewayChargeId) {
+    await prisma.payment.update({
+      where: { id: existing.id },
+      data: { gatewayChargeId: chargeId, amountPaise: EXAM_FEE_PAISE, status: 'pending' },
+    });
+  }
+  const settled = await settleExamFee(chargeId, { query: 'success' }, req.traceId);
+  if (!settled.found) {
+    res.status(404).json({ error: 'unknown_charge', traceId: req.traceId });
+    return;
+  }
+  res.json({ status: settled.status, amountPaise: EXAM_FEE_PAISE, traceId: req.traceId });
 });
 
 app.post('/callbacks/gateway', async (req, res) => {

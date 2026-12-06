@@ -245,7 +245,7 @@ async function onAdmit(payload: { jobId: string; applicationId: string; examId: 
   if (existing) {
     const siblings = await prisma.admitCard.findMany({ where: { applicationId: existing.applicationId } });
     for (const card of siblings) {
-      await writeQr(card.qrToken, qrBody(card, card.status === 'current'));
+      await publishQr(card);
     }
     return;
   }
@@ -291,7 +291,7 @@ async function onAdmit(payload: { jobId: string; applicationId: string; examId: 
     });
   });
   for (const old of previous) {
-    await writeQr(old.qrToken, qrBody(old, false));
+    await publishQr({ ...old, status: 'invalid' });
     await prisma.outbox.create({
       data: {
         id: id(),
@@ -303,7 +303,7 @@ async function onAdmit(payload: { jobId: string; applicationId: string; examId: 
       },
     });
   }
-  await writeQr(card.qrToken, qrBody(card, true));
+  await publishQr(card);
   await prisma.outbox.create({
     data: {
       id: id(),
@@ -325,21 +325,46 @@ async function onAdmit(payload: { jobId: string; applicationId: string; examId: 
   processed.push(payload.jobId);
 }
 
-function qrBody(card: { rollNumber: string; examId: string; centreId: string; shiftId: string; seatNo: number; status?: string }, valid: boolean) {
+type QrCard = {
+  qrToken: string;
+  rollNumber: string;
+  examId: string;
+  centreId: string;
+  shiftId: string;
+  seatNo: number;
+  candidateName: string;
+  status: string;
+};
+
+function qrBody(card: QrCard & { centreName?: string; shiftCode?: string }, valid: boolean) {
   return {
     valid,
     status: valid ? 'current' : 'invalid',
+    candidateName: card.candidateName,
     rollNumber: card.rollNumber,
     examId: card.examId,
-    centreId: card.centreId,
-    shiftId: card.shiftId,
+    centre: card.centreName || card.centreId,
+    shift: card.shiftCode || card.shiftId,
     seatNo: valid ? card.seatNo : undefined,
   };
+}
+
+async function publishQr(card: QrCard): Promise<void> {
+  const valid = card.status === 'current';
+  const centre = await prisma.centre.findUnique({ where: { key: `${card.examId}:${card.centreId}` } });
+  const shift = await prisma.shift.findUnique({ where: { key: `${card.examId}:${card.shiftId}` } });
+  await writeQr(card.qrToken, qrBody({ ...card, centreName: centre?.name, shiftCode: shift?.code }, valid));
+}
+
+async function refreshQrSnapshots(): Promise<void> {
+  const cards = await prisma.admitCard.findMany();
+  for (const card of cards) await publishQr(card);
 }
 
 void runWithBroker(process.env.RABBIT_URL ?? 'amqp://localhost', async (conn) => {
   ready = false;
   await ensureBucket(s3);
+  await refreshQrSnapshots();
   await bindEventQueue(conn, 'allocation.events', ['application.eligible', 'applicant.photo_updated']);
   await consumeQueue(conn, 'allocation.events', async (payload, message) => {
     const body = payload as { examId?: string; applicationId: string; photoKey?: string };

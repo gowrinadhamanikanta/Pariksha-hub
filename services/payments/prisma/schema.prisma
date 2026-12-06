@@ -17,14 +17,17 @@ model User {
 }
 
 model Applicant {
-  id         String   @id
-  name       String
-  dob        String
-  phone      String
-  photoKey   String
-  feeWaiver  Boolean  @default(false)
-  disability String   @default("none")
-  createdAt  DateTime @default(now())
+  id           String   @id
+  name         String
+  dob          String
+  phone        String
+  photoKey     String
+  gender       String   @default("unspecified")
+  category     String   @default("general")
+  annualIncome Int      @default(0)
+  feeWaiver    Boolean  @default(false)
+  disability   String   @default("none")
+  createdAt    DateTime @default(now())
 }
 
 model Application {
@@ -33,9 +36,10 @@ model Application {
   examId      String
   preferences Json
   submittedAt DateTime
-  status      String
-  rollNumber  String
-  createdAt   DateTime @default(now())
+  status        String
+  rollNumber    String
+  applicationNo String   @unique
+  createdAt     DateTime @default(now())
 
   @@unique([applicantId, examId])
   @@index([examId])

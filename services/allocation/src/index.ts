@@ -251,6 +251,7 @@ app.get('/public/qr/:token', async (req, res) => {
   res.json({
     valid: card.status === 'current',
     status: card.status,
+    candidateName: card.candidateName,
     rollNumber: card.rollNumber,
     examId: card.examId,
     centre: centre?.name ?? card.centreId,

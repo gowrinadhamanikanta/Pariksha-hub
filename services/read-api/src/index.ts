@@ -89,14 +89,26 @@ app.get('/qr/:token', async (req, res) => {
     res.status(404).json({ valid: false, status: 'unknown' });
     return;
   }
-  const body = JSON.parse(raw) as { valid: boolean; status: string; rollNumber: string; examId: string; centreId?: string; shiftId?: string; seatNo?: number };
+  const body = JSON.parse(raw) as {
+    valid: boolean;
+    status: string;
+    candidateName?: string;
+    rollNumber: string;
+    examId: string;
+    centre?: string;
+    shift?: string;
+    centreId?: string;
+    shiftId?: string;
+    seatNo?: number;
+  };
   res.json({
     valid: body.valid,
     status: body.status,
+    candidateName: body.candidateName,
     rollNumber: body.rollNumber,
     examId: body.examId,
-    centreId: body.centreId,
-    shiftId: body.shiftId,
+    centre: body.centre ?? body.centreId,
+    shift: body.shift ?? body.shiftId,
     seatNo: body.valid ? body.seatNo : undefined,
   });
 });
