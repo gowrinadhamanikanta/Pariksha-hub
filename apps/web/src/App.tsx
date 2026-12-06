@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router-dom';
 import { api, loadSession, saveSession, type Session } from './api';
+import { FeePayment, Register } from './register';
 
 const DESKS = [
   { email: 'candidate@demo.local', role: 'candidate', title: 'Candidate', detail: 'Application, fee, admit card, and result' },
@@ -13,6 +14,114 @@ const DESKS = [
 
 const ROLE_TITLE: Record<string, string> = Object.fromEntries(DESKS.map((desk) => [desk.role, desk.title]));
 
+const FIELD_LABELS: Record<string, string> = {
+  candidateName: 'Candidate',
+  centre: 'Centre',
+  shift: 'Shift',
+  rollNumber: 'Roll number',
+  examId: 'Exam',
+  rank: 'Rank',
+  normalised: 'Marks',
+  marks: 'Marks',
+  normalisation: 'Normalisation',
+  raw: 'Raw marks',
+  wrongCount: 'Wrong answers',
+  before: 'Before',
+  after: 'After',
+  text: 'Explanation',
+  keyVersion: 'Answer key',
+  normVersion: 'Normalisation',
+  revision: 'Revision',
+  reason: 'Reason',
+  publishAt: 'Publishes at',
+  valid: 'Validity',
+  status: 'Status',
+  centreId: 'Centre',
+  shiftId: 'Shift',
+  seatNo: 'Seat',
+  error: 'Error',
+  runId: 'Run',
+  candidates: 'Candidates',
+  queued: 'Queued',
+  traceId: 'Trace',
+  keyId: 'Key',
+  version: 'Version',
+  duplicate: 'Duplicate',
+  applicationId: 'Application',
+  count: 'Count',
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasVisibleFields(data: unknown, omit: string[]): boolean {
+  if (!isRecord(data)) return false;
+  return Object.keys(data).some((key) => !omit.includes(key));
+}
+
+function fieldLabel(key: string): string {
+  if (FIELD_LABELS[key]) return FIELD_LABELS[key];
+  const spaced = key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+function formatScalar(key: string, value: unknown): { text: string; tone?: 'good' | 'bad' } {
+  if (value == null || value === '') return { text: '—' };
+  if (typeof value === 'boolean') {
+    if (key === 'valid') return { text: value ? 'Valid' : 'Not valid', tone: value ? 'good' : 'bad' };
+    return { text: value ? 'Yes' : 'No' };
+  }
+  if (typeof value === 'number') return { text: String(value) };
+  const text = String(value);
+  if (/^\d{4}-\d{2}-\d{2}T/.test(text)) {
+    const date = new Date(text);
+    if (!Number.isNaN(date.getTime())) {
+      return { text: date.toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) };
+    }
+  }
+  return { text };
+}
+
+function FieldCards({ data, omit = [] }: { data: unknown; omit?: string[] }) {
+  if (Array.isArray(data)) {
+    if (data.length === 0) return <p className="muted">None</p>;
+    if (data.every((item) => !isRecord(item) && !Array.isArray(item))) {
+      return <p className="kv-value">{data.map((item) => formatScalar('', item).text).join(', ')}</p>;
+    }
+    return (
+      <div className="kv-stack">
+        {data.map((item, index) => (
+          <div key={index} className="kv-group">
+            <FieldCards data={item} omit={omit} />
+          </div>
+        ))}
+      </div>
+    );
+  }
+  if (!isRecord(data)) {
+    return <p className="kv-value">{formatScalar('', data).text}</p>;
+  }
+  const entries = Object.entries(data).filter(([key]) => !omit.includes(key));
+  if (entries.length === 0) return <p className="muted">Nothing recorded.</p>;
+  return (
+    <div className="kv-grid">
+      {entries.map(([key, value]) => {
+        const nested = isRecord(value) || Array.isArray(value);
+        const shown = nested ? null : formatScalar(key, value);
+        return (
+          <article key={key} className={nested ? 'kv-card wide' : 'kv-card'}>
+            <p className="kicker">{fieldLabel(key)}</p>
+            {nested
+              ? <FieldCards data={value} omit={omit} />
+              : <p className={shown?.tone ? `kv-value ${shown.tone}` : 'kv-value'}>{shown?.text}</p>}
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
 export function App() {
   const [session, setSession] = useState<Session | null>(loadSession());
   function signOut() {
@@ -22,6 +131,9 @@ export function App() {
   return (
     <Routes>
       <Route path="/qr/:token" element={<QrPage />} />
+      <Route path="/forgot-password" element={<ForgotPassword />} />
+      <Route path="/register" element={<Register />} />
+      <Route path="/pay" element={<FeePayment onLogin={setSession} />} />
       <Route path="*" element={session ? (
         <BoardFrame
           notice={`${ROLE_TITLE[session.role] ?? session.role} desk · ${session.email}`}
@@ -75,52 +187,130 @@ function Seal() {
   );
 }
 
+function failedSignIn(err: unknown): string {
+  const status = typeof err === 'object' && err && 'status' in err ? Number((err as { status: number }).status) : 0;
+  if (status === 400 || status === 401 || status === 404) return 'Wrong username or password';
+  return err instanceof Error ? err.message : 'Sign-in failed';
+}
+
+function ExamIntro() {
+  return (
+    <section className="panel notice-card">
+      <p className="kicker">Current examination</p>
+      <h2>Combined Recruitment Examination</h2>
+      <p>One application covers the post you choose. The board allocates a centre and shift, issues an admit card, scores the OMR sheet, and publishes the result on this portal.</p>
+      <ul className="facts">
+        <li>Fee ₹500, or ₹0 for a woman candidate, a Scheduled Caste or Scheduled Tribe candidate, a person with disability, or a family income at or below ₹2,50,000.</li>
+        <li>Three district preferences. A ground-floor seat is held for candidates who need one.</li>
+        <li>Admit card carries the centre, shift, and a QR code anyone can check.</li>
+        <li>Marks follow the published answer key. A revision is explained, not edited in silence.</li>
+      </ul>
+    </section>
+  );
+}
+
 function Login({ onLogin }: { onLogin: (session: Session) => void }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState('');
-  async function enter(email: string) {
+  const [busy, setBusy] = useState(false);
+
+  async function signIn(event: FormEvent) {
+    event.preventDefault();
     setError('');
-    setBusy(email);
+    setBusy(true);
     try {
       const body = await api('payments', '/login', {
         method: 'POST',
-        body: JSON.stringify({ email, password: 'demo123' }),
+        body: JSON.stringify({ email, password }),
       });
       const session = { token: body.token, role: body.role, email: body.email, applicantId: body.applicantId };
       saveSession(session);
       onLogin(session);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign-in failed');
+      setError(failedSignIn(err));
     } finally {
-      setBusy('');
+      setBusy(false);
     }
   }
+
   return (
     <BoardFrame notice="Combined Recruitment Examination · fee ₹500, or a full waiver · results open at the announced minute for every candidate together">
       <div className="login-wrap">
-        <section className="panel notice-card">
-          <p className="kicker">Current examination</p>
-          <h2>Combined Recruitment Examination</h2>
-          <p>One application covers the post you choose. The board allocates a centre and shift, issues an admit card, scores the OMR sheet, and publishes the result on this portal.</p>
-          <ul className="facts">
-            <li>Fee ₹500, charged once, or waived when the application is marked eligible.</li>
-            <li>Three district preferences. A ground-floor seat is held for candidates who need one.</li>
-            <li>Admit card carries the centre, shift, and a QR code anyone can check.</li>
-            <li>Marks follow the published answer key. A revision is explained, not edited in silence.</li>
-          </ul>
-        </section>
+        <ExamIntro />
         <section className="panel desk-card">
           <p className="kicker">Registered desks</p>
           <h2>Sign in</h2>
-          <p className="muted">Demo password for every account is demo123. Choose the desk you were issued.</p>
-          <div className="accounts">
-            {DESKS.map((desk) => (
-              <button key={desk.email} className="desk" disabled={busy === desk.email} onClick={() => enter(desk.email)}>
-                <span className="desk-title">{desk.title}</span>
-                <span className="desk-detail">{desk.detail}</span>
-              </button>
-            ))}
-          </div>
+          <p className="muted">Use the email issued for your desk.</p>
+          <form onSubmit={signIn}>
+            <label>Username<input value={email} autoComplete="username" onChange={(event) => setEmail(event.target.value)} /></label>
+            <label>Password<input type="password" value={password} autoComplete="current-password" onChange={(event) => setPassword(event.target.value)} /></label>
+            <div className="form-actions">
+              <button type="submit" disabled={busy}>Sign in</button>
+              <a className="text" href="/forgot-password" target="_blank" rel="noreferrer">Forgot password</a>
+              <Link className="text" to="/register">Register</Link>
+            </div>
+          </form>
+          {error && <p className="error" role="alert">{error}</p>}
+        </section>
+      </div>
+    </BoardFrame>
+  );
+}
+
+function ForgotPassword() {
+  const [email, setEmail] = useState('');
+  const [nextPassword, setNextPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function resetPassword(event: FormEvent) {
+    event.preventDefault();
+    setError('');
+    setNotice('');
+    if (nextPassword.length < 6) {
+      setError('Password must be at least 6 characters');
+      return;
+    }
+    if (nextPassword !== confirmPassword) {
+      setError('Passwords do not match');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api('payments', '/forgot-password', {
+        method: 'POST',
+        body: JSON.stringify({ email, password: nextPassword }),
+      });
+      setNextPassword('');
+      setConfirmPassword('');
+      setNotice('Password updated. Sign in with the new password.');
+    } catch (err) {
+      setError(failedSignIn(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <BoardFrame notice="Combined Recruitment Examination · fee ₹500, or a full waiver · results open at the announced minute for every candidate together">
+      <div className="login-wrap">
+        <ExamIntro />
+        <section className="panel desk-card">
+          <p className="kicker">Registered desks</p>
+          <h2>Forgot password</h2>
+          <p className="muted">Use the email issued for your desk. Choose a new password of at least 6 characters.</p>
+          <form onSubmit={resetPassword}>
+            <label>Username<input value={email} autoComplete="username" onChange={(event) => setEmail(event.target.value)} /></label>
+            <label>New password<input type="password" value={nextPassword} autoComplete="new-password" onChange={(event) => setNextPassword(event.target.value)} /></label>
+            <label>Confirm password<input type="password" value={confirmPassword} autoComplete="new-password" onChange={(event) => setConfirmPassword(event.target.value)} /></label>
+            <div className="form-actions">
+              <button type="submit" disabled={busy}>Update password</button>
+            </div>
+          </form>
+          {notice && <p className="notice" role="status">{notice}</p>}
           {error && <p className="error" role="alert">{error}</p>}
         </section>
       </div>
@@ -129,7 +319,7 @@ function Login({ onLogin }: { onLogin: (session: Session) => void }) {
 }
 
 function Home({ session }: { session: Session }) {
-  if (session.role === 'candidate') return <Candidate />;
+  if (session.role === 'candidate') return <Candidate session={session} />;
   if (session.role === 'admin') return <Admin />;
   if (session.role === 'helpdesk') return <Helpdesk />;
   if (session.role === 'reviewer') return <Review />;
@@ -137,15 +327,17 @@ function Home({ session }: { session: Session }) {
   return <Hub />;
 }
 
-function Candidate() {
+function Candidate({ session }: { session: Session }) {
+  const navigate = useNavigate();
   const [data, setData] = useState<any>(null);
   const [marks, setMarks] = useState<any>(null);
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState('');
   async function load() {
     const body = await api('payments', '/me/applications');
-    setData(body);
-    const application = body.applications?.[0];
+    const mine = (body.applications ?? []).filter((row: { applicantId?: string }) => !session.applicantId || row.applicantId === session.applicantId);
+    setData({ ...body, applications: mine });
+    const application = mine[0];
     if (!application) return;
     try { setMarks(await api('scoring', `/applications/${application.id}/marks`)); } catch { setMarks(null); }
     try { setResult(await api('read', '/me/result')); } catch (err) { setResult(err instanceof Error ? { error: err.message } : null); }
@@ -158,24 +350,40 @@ function Candidate() {
       {error && <p className="error">{error}</p>}
       {application && (
         <div className="panel">
-          <p>Roll {application.rollNumber} · {application.status}</p>
-          <p>Fee: {application.payment?.status ?? 'not started'}</p>
+          <div className="detail-head">
+            <h3>Candidate details</h3>
+            <p className={application.payment?.status === 'waived' || application.payment?.status === 'captured' ? 'status-good' : 'status-bad'}>
+              {application.payment?.status === 'waived' ? 'ELIGIBLE' : application.payment?.status === 'captured' ? 'PAID' : 'PENDING'}
+            </p>
+          </div>
+          <p><strong>Application id:</strong> <strong>{application.applicationNo}</strong></p>
+          <p><strong>Roll no:</strong> <strong>{application.rollNumber}</strong></p>
+          <p><strong>Fee:</strong> {feeLabel(application.payment?.status)}</p>
+          {application.payment?.status === 'captured' && <p className="notice" role="status">Fee payment successful. ₹500 has been received for this application.</p>}
+          {application.payment?.status === 'waived' && <p className="notice" role="status">No fee is required. This application is under a fee waiver.</p>}
           {application.payment?.status === 'pending' || !application.payment ? (
-            <button onClick={() => api('payments', `/applications/${application.id}/pay`, { method: 'POST', body: '{}' }).then(load)}>Pay exam fee</button>
+            <button onClick={() => navigate('/pay', { state: { applicationId: application.id, applicationNo: application.applicationNo } })}>Pay exam fee</button>
           ) : null}
           <AdmitCard applicationId={application.id} />
         </div>
       )}
       <div className="panel">
-        <h3>Why the marks look like this</h3>
+        <h3>Marks</h3>
         <MarksView marks={marks} />
       </div>
       <div className="panel">
         <h3>Published result</h3>
-        <pre>{JSON.stringify(result, null, 2)}</pre>
+        {result?.error ? <p className="error">{String(result.error)}</p> : result ? <FieldCards data={result} omit={['raw', 'traceId', 'keyVersion', 'normVersion']} /> : <p className="muted">No published result yet.</p>}
       </div>
     </>
   );
+}
+
+function feeLabel(status: string | undefined): string {
+  if (status === 'waived') return 'Waived · ₹0';
+  if (status === 'captured') return 'Paid · ₹500';
+  if (status === 'pending') return 'Pending · ₹500';
+  return 'Not started · ₹500';
 }
 
 function AdmitCard({ applicationId }: { applicationId: string }) {
@@ -192,59 +400,142 @@ function AdmitCard({ applicationId }: { applicationId: string }) {
     const url = URL.createObjectURL(blob);
     window.open(url, '_blank');
   }
-  return (
-    <p>
-      Admit card: {card?.status ?? 'unknown'}
-      {card?.status === 'ready' && <> · seat {card.card.seatNo} · <button onClick={download}>Download PDF</button></>}
-    </p>
-  );
-}
-
-function MarksView({ marks }: { marks: any }) {
-  if (!marks?.versions) return <p className="muted">No scores yet.</p>;
+  const ready = card?.status === 'ready';
   return (
     <>
-      {marks.versions.map((version: any) => (
-        <p key={version.keyVersion}>Key v{version.keyVersion}: raw {version.raw}, normalised {version.normalised} (norm v{version.normVersion})</p>
-      ))}
-      {(marks.changes ?? []).map((change: any) => <p key={change.no}>{change.text}</p>)}
+      <div className="admit-line">
+        <p>
+          <strong>Admit card:</strong> {ready ? 'Ready' : 'Not issued yet'}
+          {ready && <> · Seat {card.card.seatNo}</>}
+        </p>
+        {ready && <button onClick={download}>Download PDF</button>}
+      </div>
+      {!ready && <p className="muted">You can download the admit card after the board generates it.</p>}
     </>
   );
 }
 
+function MarksView({ marks }: { marks: any }) {
+  const current = marks?.versions?.[0];
+  if (!current) return <p className="muted">No scores yet.</p>;
+  return (
+    <div className="kv-stack">
+      <FieldCards data={{
+        marks: current.raw,
+        wrongCount: current.wrongCount,
+        normalisation: current.normalisation,
+      }} />
+      {(marks.changes ?? []).map((change: any) => (
+        <section key={change.no} className="mark-block">
+          <p className="kicker">Question {change.no}</p>
+          <FieldCards data={{ before: change.before, after: change.after, text: change.text }} />
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function responseMessage(body: unknown): string | undefined {
+  return isRecord(body) && typeof body.message === 'string' ? body.message : undefined;
+}
+
+function failureMessage(err: unknown): string {
+  if (isRecord(err) && isRecord(err.body) && typeof err.body.message === 'string') return err.body.message;
+  return err instanceof Error ? err.message : 'The answer key was not revised.';
+}
+
+const CANDIDATE_PAGE_SIZE = 10;
+
 function Admin() {
-  const [message, setMessage] = useState('');
+  const [candidates, setCandidates] = useState<Array<{ applicationNo: string; rollNumber: string; name: string; status: string }>>([]);
+  const [page, setPage] = useState(1);
+  const [result, setResult] = useState<{ label: string; body?: unknown; message?: string; error?: string } | null>(null);
+  const [pending, setPending] = useState(false);
   const [question, setQuestion] = useState('1');
   const [correct, setCorrect] = useState('B');
-  async function run(label: string, action: () => Promise<unknown>) {
-    setMessage(label);
+  const pageCount = Math.max(1, Math.ceil(candidates.length / CANDIDATE_PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount);
+  const start = (currentPage - 1) * CANDIDATE_PAGE_SIZE;
+  const rows = candidates.slice(start, start + CANDIDATE_PAGE_SIZE);
+  async function run(label: string, action: () => Promise<unknown>, asMessage = false) {
+    setPending(true);
+    setResult({ label });
     try {
       const body = await action();
-      setMessage(`${label}: ${JSON.stringify(body)}`);
+      setResult({
+        label,
+        body,
+        message: asMessage ? (responseMessage(body) ?? 'Answer key revised.') : undefined,
+      });
     } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'failed');
+      setResult({ label, error: asMessage ? failureMessage(err) : (err instanceof Error ? err.message : 'failed') });
+    } finally {
+      setPending(false);
     }
   }
+  useEffect(() => {
+    api('payments', '/exams/demo/applications')
+      .then((body) => setCandidates(body.applications ?? []))
+      .catch(() => setCandidates([]));
+  }, []);
   return (
     <>
       <h2>Board secretariat</h2>
+      <div className="panel">
+        <h3>Application ids</h3>
+        {candidates.length === 0 && <p className="muted">No candidates for the demo examination yet.</p>}
+        {candidates.length > 0 && (
+          <table className="sheet">
+            <thead>
+              <tr><th>Application id</th><th>Candidate</th><th>Roll no</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.applicationNo}>
+                  <td>{row.applicationNo}</td>
+                  <td>{row.name}</td>
+                  <td>{row.rollNumber}</td>
+                  <td>{row.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {candidates.length > 0 && (
+          <div className="pager">
+            <button type="button" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>Previous</button>
+            <p className="muted">Showing {start + 1}–{start + rows.length} of {candidates.length}</p>
+            <button type="button" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>Next</button>
+          </div>
+        )}
+      </div>
       <div className="grid">
         <div className="panel">
-          <button onClick={() => run('allocation', () => api('allocation', '/exams/demo/runs', { method: 'POST', body: '{}' }))}>Run demo allocation</button>
+          <button onClick={() => run('Allocation', () => api('allocation', '/exams/demo/runs', { method: 'POST', body: '{}' }))}>Run demo allocation</button>
         </div>
         <div className="panel">
-          <button onClick={() => run('admit cards', () => api('allocation', '/exams/demo/admit-cards', { method: 'POST', body: '{}' }))}>Queue admit cards</button>
+          <button onClick={() => run('Admit cards', () => api('allocation', '/exams/demo/admit-cards', { method: 'POST', body: '{}' }))}>Queue admit cards</button>
         </div>
         <div className="panel">
           <label>Question<input value={question} onChange={(event) => setQuestion(event.target.value)} /></label>
           <label>Revised answer<input value={correct} onChange={(event) => setCorrect(event.target.value)} /></label>
-          <button onClick={() => run('revise', () => api('scoring', '/shifts/s1/keys/revise', {
+          <button onClick={() => run('Key revision', () => api('scoring', '/shifts/s1/keys/revise', {
             method: 'POST',
-            body: JSON.stringify({ reason: 'Board revision', changes: [{ no: Number(question), correct: [correct] }] }),
-          }))}>Revise demo key</button>
+            body: JSON.stringify({ reason: 'Board revision', changes: [{ no: Number(question), correct: [correct.trim()] }] }),
+          }), true)}>Revise demo key</button>
         </div>
       </div>
-      {message && <pre>{message}</pre>}
+      {result && (
+        <section className="panel">
+          <h3>{result.label}</h3>
+          {pending && <p className="muted">Working…</p>}
+          {!pending && result.error && <p className="error" role="status">{result.error}</p>}
+          {!pending && !result.error && result.message && <p className="notice" role="status">{result.message}</p>}
+          {!pending && !result.error && !result.message && hasVisibleFields(result.body, ['traceId', 'runId', 'run', 'keyId', 'version', 'keyVersion']) && (
+            <FieldCards data={result.body} omit={['traceId', 'runId', 'run', 'keyId', 'version', 'keyVersion']} />
+          )}
+        </section>
+      )}
     </>
   );
 }
@@ -257,15 +548,17 @@ function Helpdesk() {
   async function lookup() {
     setError('');
     try {
-      setCard(await api('allocation', `/applications/${applicationId}/admit-card`));
-      setMarks(await api('scoring', `/applications/${applicationId}/marks`));
+      const found = await api('payments', `/applications/${applicationId.trim()}`);
+      const id = found.application?.id as string;
+      setCard(await api('allocation', `/applications/${id}/admit-card`));
+      setMarks(await api('scoring', `/applications/${id}/marks`));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'lookup failed');
     }
   }
   return (
     <>
-      <h2>Helpdesk desk</h2>
+      <h2>Helpdesk</h2>
       <div className="panel">
         <label>Application id<input value={applicationId} onChange={(event) => setApplicationId(event.target.value)} /></label>
         <button onClick={lookup}>Look up</button>
@@ -356,14 +649,14 @@ function QrPage() {
       <section className="panel qr-card">
         <p className="kicker">Public verification</p>
         <h2>Check an admit card</h2>
-        <p className="muted">Enter the code printed on the card. A replaced or withdrawn card shows as invalid.</p>
+        <p className="muted">Scan the code on the admit card, or paste it here. A valid card shows that candidate’s name, roll number, centre, shift, and seat. A replaced card shows as invalid.</p>
         <label>QR token<input value={value} onChange={(event) => setValue(event.target.value)} /></label>
         <button onClick={() => check()}>Check card</button>
         {body?.error && <p className="error" role="alert">{body.error}</p>}
         {body && !body.error && (
           <div className={valid ? 'verdict valid' : 'verdict invalid'}>
-            <p>{body.valid === false ? 'This card is not valid.' : 'Card on record.'}</p>
-            <pre>{JSON.stringify(body, null, 2)}</pre>
+            <p>{body.valid === false ? 'This card is not valid.' : 'This admit card is valid.'}</p>
+            <FieldCards data={body} />
           </div>
         )}
       </section>

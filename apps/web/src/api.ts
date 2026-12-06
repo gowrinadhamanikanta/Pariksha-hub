@@ -15,11 +15,12 @@ export function saveSession(session: Session | null): void {
   else localStorage.setItem('pariksha-session', JSON.stringify(session));
 }
 
-export async function api(service: string, path: string, options: RequestInit = {}): Promise<any> {
+export async function api(service: string, path: string, options: RequestInit = {}, token?: string): Promise<any> {
   const session = loadSession();
   const headers = new Headers(options.headers);
   if (options.body && !headers.has('content-type')) headers.set('content-type', 'application/json');
-  if (session?.token) headers.set('authorization', `Bearer ${session.token}`);
+  const bearer = token ?? session?.token;
+  if (bearer) headers.set('authorization', `Bearer ${bearer}`);
   const response = await fetch(`/api/${service}${path}`, { ...options, headers });
   const text = await response.text();
   let body: any = null;
