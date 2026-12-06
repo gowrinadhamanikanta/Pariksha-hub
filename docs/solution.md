@@ -13,7 +13,7 @@ ParikshaHub takes one recruitment exam from application to a published result. T
 - Marks are quarter-points so +1 and −0.25 stay exact. A dropped question awards +1 to every sheet. Any listed correct option scores. Normalisation uses population standard deviation. A shift with zero spread contributes z = 0, so those candidates receive the overall mean. The published mark is rounded half-up to 2 decimal places. With one candidate in a shift the standard deviation is zero; the demo and scenario 10 keep at least two different raw scores in a shift.
 - Provisional scores are labeled and tied to a key version. The official result is a separate publication. A candidate can see which questions moved and which normalisation version was applied.
 - Nobody sees a result before `publishAt`. The rows are written early and the read API hides them until the injectable clock reaches that minute, so every candidate flips together.
-- A replaced admit card, including its QR, is invalid. The check returns roll number, centre, shift, and validity. It does not return phone, date of birth, photo, or another candidate's sheet.
+- A replaced admit card, including its QR, is invalid. The check returns the candidate name, roll number, centre, shift, seat, and validity. It does not return phone, date of birth, photo, or another candidate's sheet.
 - SMS is tried once. A silent drop falls back to WhatsApp. The same notification is not sent twice on the same channel. SMS at 100 a second cannot finish 9 lakh messages in 30 minutes; WhatsApp has to carry the rest. See `docs/operations.md`.
 
 ## Shape

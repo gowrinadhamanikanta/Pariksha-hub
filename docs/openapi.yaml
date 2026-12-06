@@ -26,6 +26,42 @@ paths:
       responses:
         "200":
           description: Bearer token
+        "401":
+          description: Username or password did not match
+  /api/payments/forgot-password:
+    post:
+      summary: Set a new password when the username matches an account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        "200":
+          description: Password updated
+        "404":
+          description: No account for that username
+  /api/payments/register:
+    post:
+      summary: Register a candidate, issue an application id, and decide the examination fee
+      responses:
+        "201":
+          description: Application id, waiver decision, and a bearer token for the fee step
+        "409":
+          description: An account already exists for that email
+  /api/payments/applications/{id}/pay/demo:
+    post:
+      summary: Practice checkout that records the ₹500 examination fee as paid
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "200":
+          description: Fee captured
   /api/payments/me/applications:
     get:
       summary: Applications for the signed-in candidate
@@ -125,14 +161,14 @@ paths:
         "200": { description: ready or pending }
   /api/allocation/public/qr/{token}:
     get:
-      summary: Public QR check. No phone, photo, or date of birth.
+      summary: Public QR check. Returns the candidate name, roll number, centre, shift, and seat. No phone, photo, or date of birth.
       parameters:
         - in: path
           name: token
           required: true
           schema: { type: string }
       responses:
-        "200": { description: Validity, centre, shift, roll number }
+        "200": { description: Candidate name, roll number, centre, shift, seat, and validity }
   /api/scoring/batches:
     post:
       summary: Open a scanning batch
@@ -166,7 +202,9 @@ paths:
           required: true
           schema: { type: string }
       responses:
-        "202": { description: Revision queued }
+        "202": { description: Revision queued, with a success message }
+        "400": { description: Invalid change or unknown question, with a failure message }
+        "404": { description: No answer key for this shift, with a failure message }
   /api/scoring/applications/{applicationId}/marks:
     get:
       summary: Provisional and revised marks, with the question-level explanation
@@ -215,7 +253,7 @@ paths:
         "404": { description: No match }
   /api/read/qr/{token}:
     get:
-      summary: QR check served from the read model
+      summary: QR check served from the read model, including the candidate name, centre, shift, and seat
       parameters:
         - in: path
           name: token
