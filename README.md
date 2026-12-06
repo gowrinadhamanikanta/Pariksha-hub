@@ -10,13 +10,13 @@ docker compose up --build -d
 
 The UI is at [http://localhost:8080](http://localhost:8080) after the seed container exits. Demo password for every account is `demo123`.
 
-| Email | Role |
-| --- | --- |
-| candidate@demo.local | candidate |
-| admin@demo.local | board admin |
-| helpdesk@demo.local | helpdesk |
-| hub@demo.local | scanning hub |
-| reviewer@demo.local | sheet reviewer |
+| Email                 | Role                  |
+| --------------------- | --------------------- |
+| candidate@demo.local  | candidate             |
+| admin@demo.local      | board admin           |
+| helpdesk@demo.local   | helpdesk              |
+| hub@demo.local        | scanning hub          |
+| reviewer@demo.local   | sheet reviewer        |
 | department@demo.local | recruiting department |
 
 The database password, MinIO password, JWT secret, and gateway secret in `docker-compose.yml` are demo values.
